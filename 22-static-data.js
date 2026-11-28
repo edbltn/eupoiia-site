@@ -338,7 +338,7 @@
                     var match = matches.find(Boolean); if (!match) throw new Error('missing pair');
                     var a = match.a, b = match.b, rows = match.rows;
                     sharedPair = true;
-                    if (meContext.pair && meContext.pair.past_html) return meContext.pair.past_html;
+                    if (day && meContext.pair && meContext.pair.past_html) return meContext.pair.past_html;
                     if (day) return dailyCards(day, seed, key(a,b));
                     return renderPair(a, b, Object.fromEntries([[a, rows[0]], [b, rows[1]]]));
                 });

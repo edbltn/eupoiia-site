@@ -553,12 +553,10 @@
                     }
                     var nextDaily = staticClient.state();
                     if (!deck || busy || !picked) return;  // not picked yet: the first load() uses this account state
-                    // The account's Daily 10 wins over this browser's. A Random card on screen stays, even if the
-                    // account voted on it elsewhere (that vote is refused as a repeat); a shared pair shows its past view.
+                    // The account's Daily 10 wins over this browser's. A Random card already on screen stays.
                     if ((mode === 'daily' || mode === 'pair' && day) &&
                         (nextDaily && (!priorDaily || priorDaily.seed !== nextDaily.seed || priorDaily.done !== nextDaily.done) ||
                          me.daily && me.daily.requested && (!priorDaily || priorDaily.seed !== me.daily.requested.seed))) load();
-                    else if (mode === 'pair' && top() && (me.voted || []).includes(top().dataset.pair)) load();
                 });
             }
             if (reactive && ((prior && prior.handle) !== (next && next.handle) ||
