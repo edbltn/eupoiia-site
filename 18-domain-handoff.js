@@ -26,7 +26,15 @@
     window.eupoiiaHandoff = Promise.resolve().then(function () {
         if (!trusted || !payload) { failed(); return; }
         var existing = /(?:^|; )cgi_session=[A-Za-z0-9_-]+/.test(document.cookie);
-        if (!existing && payload.tab && !sessionStorage.getItem('cgi_tab')) sessionStorage.setItem('cgi_tab',payload.tab);
+        if (!existing && payload.tab) {
+            try {
+                if (!localStorage.getItem('cgi_tab')) {
+                    var prior = '';
+                    try { prior = sessionStorage.getItem('cgi_tab') || ''; } catch (e) {}
+                    localStorage.setItem('cgi_tab', prior || payload.tab);
+                }
+            } catch (e) { /* Storage disabled: the app uses a page-only identity. */ }
+        }
         if (payload.theme && !localStorage.getItem('sh-theme')) {
             localStorage.setItem('sh-theme',payload.theme); document.documentElement.dataset.theme = payload.theme;
         }

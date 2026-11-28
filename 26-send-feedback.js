@@ -17,7 +17,7 @@
         if (!message.value.trim()) { error.textContent = 'Please enter your feedback.'; message.focus(); return; }
         sending = true; form.querySelector('[type=submit]').disabled = true; error.textContent = '';
         var data = new URLSearchParams(new FormData(form)); data.set('path', location.pathname);
-        try { data.set('session', sessionStorage.getItem('cgi_tab') || ''); } catch (_) {}
+        try { data.set('session', localStorage.getItem('cgi_tab') || ''); } catch (_) {}
         try {
             var response = await fetch(document.getElementById('game').dataset.api + '/feedback', {method: 'POST', body: data});
             if (!response.ok) throw new Error();

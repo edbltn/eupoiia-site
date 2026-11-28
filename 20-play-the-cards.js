@@ -41,8 +41,13 @@
     var tab = (function () {
         if (early) return early.tab;
         var id = null;
-        try { id = sessionStorage.getItem('cgi_tab'); } catch (e) { /* no storage: an id for this page only */ }
-        if (!id) { id = crypto.randomUUID(); try { sessionStorage.setItem('cgi_tab', id); } catch (e) { /* kept in memory */ } }
+        try {
+            id = localStorage.getItem('cgi_tab');
+            if (!id) { try { id = sessionStorage.getItem('cgi_tab'); } catch (e) {} }
+            if (!id) id = crypto.randomUUID();
+            localStorage.setItem('cgi_tab', id);
+            try { sessionStorage.setItem('cgi_tab', id); } catch (e) {}
+        } catch (e) { id = crypto.randomUUID(); }
         return id;
     })();
 
