@@ -14,7 +14,8 @@
         var base = options.base, fallback = options.fallback, memory = new Map(), bootstrap = options.bootstrap;
         var owner = null, identityVersion = 0, serverDaily = null, dailyData = null, dailyState = null;
         var boardKey = null;  // the caller's own Players row: an account's, or a signed-out tab's under its funny name
-        var pool = [], poolLoaded = false, template = '', selectedDay = '', selectedSeed = '', sharedPair = false;
+        var pool = [], poolCards = {}, poolLoaded = false, poolChecked = Date.now(), template = '', selectedDay = '', selectedSeed = '', sharedPair = false;
+        var startDraw = Math.random();  // one shard per visit, independent of other visitors
         var seen = new Set(), paused = false, flushing = false, timer = null, meContext = {}, playerBoards = null;
         var QUEUE = 'eupoiia-vote-queue-v1', attempts = 0, boardUpdate = null;
         var pendingMemory = stored(QUEUE, []), memoryOnly = false, currentCredential = '';
@@ -29,7 +30,7 @@
         function seenKey() { return 'eupoiia-voted-pairs-v1-' + scope(); }
         // A saved deck keeps each card's HTML as it was drawn, so its key carries the card markup's version: when the markup
         // changes (v2: the (i) by each name, 11/24), bump it and the old decks are dropped rather than shown without the change.
-        var DECK_VERSION = 2;
+        var DECK_VERSION = 3;
         function deckKey() { return 'eupoiia-deck-v' + DECK_VERSION + '-' + scope(); }
         try { Object.keys(localStorage).forEach(function (k) { var m = /^eupoiia-deck-v([0-9]+)-/.exec(k); if (m && +m[1] < DECK_VERSION) localStorage.removeItem(k); }); } catch (e) {}
         var cachedIdentity = stored('eupoiia-public-account-v1', null), initialToken = options.token();
@@ -37,7 +38,7 @@
             if (options.token() === initialToken) currentCredential = stamp;
             if (cachedIdentity && stamp && cachedIdentity.credential === stamp && options.token() === initialToken) owner = cachedIdentity.player;
             seen = new Set(stored(seenKey(), []));
-            pool = stored(deckKey(), []);
+            restorePool();
         });
         var primary = read(base + 'manifest.json').then(function (manifest) { return { manifest: manifest, base: base }; })
             .catch(function (error) { if (bootstrap) return { manifest: bootstrap.manifest, base: fallback }; throw error; });
@@ -58,6 +59,11 @@
             });
         }
         function file(source, kind, day) {
+            if (kind === 'deck_pool_wide') return source.manifest.files.deck_pool_wide || source.manifest.files.deck_pool;
+            if (kind === 'deck_start') {
+                var starts = source.manifest.deck_starts || [];
+                return starts.length ? starts[Math.floor(startDraw * starts.length)] : source.manifest.files.deck_first;
+            }
             return kind === 'daily' || kind === 'results' ? source.manifest[kind][day] : source.manifest.files[kind];
         }
         function from(source, kind, day, patience) {
@@ -152,7 +158,7 @@
             var previous = owner && owner.handle, changed = previous !== (me.player && me.player.handle);
             owner = me.player || null; if (changed) identityVersion++;
             keep('eupoiia-public-account-v1', { player: owner, credential: stamp }); paused = false;
-            if (changed) { seen = new Set(stored(seenKey(), [])); pool = stored(deckKey(), []); poolLoaded = false; serverDaily = null; dailyState = null; playerBoards = null; }
+            if (changed) { seen = new Set(stored(seenKey(), [])); restorePool(); poolLoaded = false; serverDaily = null; dailyState = null; playerBoards = null; }
             meContext = me; playerBoards = me.player_boards || playerBoards;
             serverDaily = me.daily || null;
             if (owner) saveQueue(queue().map(function (item) { if (!item.owner && item.credential && item.credential === stamp) item.owner = owner.handle; return item; }));
@@ -166,31 +172,57 @@
             });
         }
         function cardHtml(pair, kind, day, seed, position) {
-            var box = document.createElement('div'); box.innerHTML = pair.html;
+            var box = document.createElement('div'); box.innerHTML = pair.html || renderPair(pair.a, pair.b, poolCards);
             var article = box.querySelector('.card');
             article.dataset.kind = kind || 'pool'; article.dataset.a = pair.a; article.dataset.b = pair.b;
             if (pair.proof) article.dataset.proof = pair.proof;
             if (day) { article.dataset.day = day; article.dataset.seed = seed; article.dataset.position = position; }
             return article.outerHTML;
         }
+        function shuffled(pairs) {
+            var out = pairs.slice();
+            for (var i = out.length - 1; i > 0; i--) {
+                var j = Math.floor(Math.random() * (i + 1)), value = out[i]; out[i] = out[j]; out[j] = value;
+            }
+            return out;
+        }
+        function availablePool() {
+            var pending = new Set(queue().filter(pendingHere).map(function (item) { return key(item.form.a, item.form.b); }));
+            return pool.filter(function (pair) { return !seen.has(key(pair.a, pair.b)) && !pending.has(key(pair.a, pair.b)); });
+        }
+        function restorePool() {
+            var saved = stored(deckKey(), {});
+            pool = saved.pairs || []; poolCards = saved.cards || {}; template = saved.template || '';
+        }
+        function savePool() {
+            var pairs = availablePool().slice(0, 240), cards = {};
+            pairs.forEach(function (p) { [p.a, p.b].forEach(function (q) { if (poolCards[q]) cards[q] = poolCards[q]; }); });
+            keep(deckKey(), { pairs:pairs, cards:cards, template:template });
+        }
         function fillPool() {
-            return data('deck_pool').then(function (value) {
-                var have = new Set(pool.map(function (pair) { return key(pair.a, pair.b); }));
-                value.pairs.forEach(function (pair) { if (!have.has(key(pair.a, pair.b))) { pool.push(pair); have.add(key(pair.a, pair.b)); } });
-                poolLoaded = true; keep(deckKey(), pool.slice(-240));
+            return data('deck_pool_wide').then(function (value) {
+                // Keep the cards already on screen / prefetched; replace the tail so a long visit
+                // also benefits from this minute's coverage priorities. Pair proofs stay intact.
+                var front = availablePool().slice(0, 3), have = new Set(front.map(function (pair) { return key(pair.a, pair.b); }));
+                var retained = {};
+                front.forEach(function (p) { [p.a, p.b].forEach(function (q) { if (poolCards[q]) retained[q] = poolCards[q]; }); });
+                poolCards = Object.assign({}, value.cards, retained);
+                template = value.template || template || value.pairs[0] && value.pairs[0].html || '';
+                pool = front.concat(shuffled(value.pairs).filter(function (pair) { return !have.has(key(pair.a, pair.b)); }));
+                poolLoaded = true; savePool();
+                memory.forEach(function (_, url) { if (/\/deck-(pool|wide|start)-/.test(url)) memory.delete(url); });
             });
         }
         function randomCards() {
-            return data('deck_first').then(function (value) {
-                if (!pool.length) { pool = value.pairs.slice(); template = pool[0] && pool[0].html || ''; }
-                function available() {
-                    var pending = new Set(queue().filter(pendingHere).map(function (item) { return key(item.form.a, item.form.b); }));
-                    return pool.filter(function (pair) { return !seen.has(key(pair.a, pair.b)) && !pending.has(key(pair.a, pair.b)); });
-                }
-                var replenished = available().length < 3 ? (poolLoaded ? read(base + 'manifest.json').then(function (m) { current = { manifest: m, base: base }; }).catch(function () {}) : Promise.resolve()).then(fillPool) : Promise.resolve();
+            return (pool.length ? Promise.resolve(null) : data('deck_start').catch(function () { return data('deck_first'); })).then(function (value) {
+                if (!pool.length && value) { pool = shuffled(value.pairs); poolCards = value.cards || {}; template = value.template || pool[0] && pool[0].html || ''; }
+                var refresh = Date.now() - poolChecked >= 60000;
+                var replenish = availablePool().length < 3 || refresh;
+                var replenished = replenish ? ((poolLoaded || refresh) ? read(base + 'manifest.json').then(function (m) { current = { manifest: m, base: base }; }).catch(function () {}) : Promise.resolve())
+                    .then(function () { poolChecked = Date.now(); return fillPool(); }).catch(function () {}) : Promise.resolve();
                 return replenished.then(function () {
-                    keep(deckKey(), pool.slice(-240));
-                    return available().slice(0, 3).map(function (pair) { return cardHtml(pair); }).join('') || '<p class="note">You have played this saved deck. More matchups will be ready when the connection returns.</p>';
+                    savePool();
+                    return availablePool().slice(0, 3).map(function (pair) { return cardHtml(pair); }).join('') || '<p class="note">You have played this saved deck. More matchups will be ready when the connection returns.</p>';
                 });
             });
         }
@@ -323,7 +355,7 @@
                     var rotationKey = dailyKey(card.dataset.day) + '-skips-' + card.dataset.seed;
                     var rotation = stored(rotationKey, []).filter(function (k) { return k !== key(a,b); }); rotation.push(key(a,b)); keep(rotationKey, rotation);
                 } else { var index = pool.findIndex(function (p) { return p.a === a && p.b === b; }); if (index >= 0) pool.push(pool.splice(index, 1)[0]); }
-                keep(deckKey(),pool.slice(-240));
+                savePool();
                 return Promise.resolve();
             }
             var token = options.token(), choiceOwner = owner && owner.handle, choiceScope = scope();
