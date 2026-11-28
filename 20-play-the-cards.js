@@ -631,14 +631,17 @@
         staticClient = window.eupoiiaStatic.create({base:game.dataset.staticBase, fallback:game.dataset.staticFallback,
             bootstrap:bootstrapNode ? JSON.parse(bootstrapNode.textContent) : null, home:home, tab:tab, token:sessionToken, send:send,
             refresh:function () { refreshAccount(false); }, notice:staticNotice,
-            saved:function (answer) {
+            saved:function (answer, item) {
                 learnFunnyName();
                 if (!deck) return;
                 if (answer.counted_html) result.innerHTML = answer.counted_html;
+                if (window.eupoiiaScore) window.eupoiiaScore.show(answer, item && item.created, item && item.op);  // what the vote did to the score
                 var state = staticClient.state();
                 if (state && mode === 'daily') {
                     showProgress(state.done);
-                    if (state.result_html) take(state.result_html);
+                    // While a vote is leaving, load() opens the result after the transition. Opening it here
+                    // lets Play again deal a new set while choose() is still busy, silently swallowing its first vote.
+                    if (state.result_html && !busy) take(state.result_html);
                 }
             },
             refused:function (answer) {
@@ -770,6 +773,8 @@
             return;
         }
         showScoreIdentity(card);
+        // Play again needs another of the day's published sets: none on a page without the static data, or once all are played.
+        var again = card.querySelector('[data-play-again]'); if (again && !(staticClient && staticClient.more())) again.remove();
         modal.querySelector('.modal-body').innerHTML = '';
         modal.querySelector('.modal-body').appendChild(card);
         modal.hidden = ['email', 'name', 'inbox', 'error', 'redirect'].includes(authState);
@@ -792,6 +797,7 @@
         var now = box.querySelector('.progress-now');
         var finished = box.querySelector('[data-finished]');
         if (message && !message.closest('.card')) result.innerHTML = message.innerHTML;
+        if (window.eupoiiaScore) window.eupoiiaScore.read(box);  // what the vote did to the score
         if (now) { mode = 'daily'; day = now.dataset.day; seed = now.dataset.seed || seed; showProgress(Number(now.dataset.done)); }
         if (finished) { mode = 'daily'; day = finished.dataset.day; seed = finished.dataset.seed || seed; showResult(finished); return; }
         if (!top()) {
@@ -1116,7 +1122,9 @@
         if (event.key === 'Escape' && !modal.hidden) closeResult();
     });
     document.addEventListener('click', function (event) {  // the result modal and its buttons
-        if (event.target.closest('.modal-close, [data-play-shared]') || event.target === modal) closeResult();
+        if (event.target.closest('.modal-close, [data-play-shared], [data-go-random]') || event.target === modal) closeResult();
+        // Play again: the day's next set, in this Daily 10. Its votes keep moving the day's score.
+        if (event.target.closest('[data-play-again]') && staticClient && staticClient.again()) { modal.hidden = true; deck.innerHTML = ''; load(); }
         var shareResult = event.target.closest('[data-share-result]');
         if (shareResult) {
             var owner = shareResult.closest('.result-card');

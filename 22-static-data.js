@@ -246,16 +246,19 @@
                 dailyState = { day: day, seed: selectedSeed, voted: own.seed === selectedSeed ? own.voted || [] : [], done: own.seed === selectedSeed ? own.done || 0 : 0,
                     finished: own.seed === selectedSeed && own.finished, result_html: own.seed === selectedSeed ? own.result_html : null, pairs:pairs };
                 keep(dailyKey(day), dailyState);
-                if (dailyState.result_html) return dailyState.result_html;
-                var done = new Set(dailyState.voted), remaining = pairs.map(function (pair, index) { return { pair: pair, index: index }; })
+                // Play again: once the player's own ten are done, another of the day's sets, with its own count of ten.
+                var round = dailyState.finished ? stored(againKey(day), null) : null, again = round && value.orders[round.seed] && roundOpen(round, day);
+                if (dailyState.result_html && !again) return dailyState.result_html;
+                var set = again ? value.orders[round.seed] : pairs, setSeed = again ? round.seed : selectedSeed, voted = again ? round.voted : dailyState.voted;
+                var done = new Set(voted), remaining = set.map(function (pair, index) { return { pair: pair, index: index }; })
                     .filter(function (item) { return !done.has(key(item.pair[0], item.pair[1])); });
-                var rotation = stored(dailyKey(day) + '-skips-' + selectedSeed, []);
+                var rotation = stored(dailyKey(day) + '-skips-' + setSeed, []);
                 function priority(item) { var k = key(item.pair[0], item.pair[1]); if (preferred === k && (!seed || seed === selectedSeed)) return -1; var n = rotation.indexOf(k); return n < 0 ? 0 : n + 1; }
                 remaining.sort(function (a, b) { return priority(a) - priority(b) || a.index - b.index; });
-                var progress = '<div class="progress-now" hidden data-day="' + day + '" data-seed="' + escape(selectedSeed) + '" data-done="' + dailyState.done + '"></div>';
+                var progress = '<div class="progress-now" hidden data-day="' + day + '" data-seed="' + escape(selectedSeed) + '" data-done="' + (again ? voted.length : dailyState.done) + '"></div>';
                 return progress + remaining.slice(0, 3).map(function (item) {
                     var pair = item.pair, html = value.html[pair[0] + '-' + pair[1]] || renderPair(pair[0],pair[1],value.contenders);
-                    return cardHtml({ a: pair[0], b: pair[1], html: html }, 'daily', day, selectedSeed, item.index);
+                    return cardHtml({ a: pair[0], b: pair[1], html: html }, 'daily', day, setSeed, item.index);
                 }).join('') + (!remaining.length ? '<p class="note">Saving your Daily 10 result…</p>' : '');
             });
         }
@@ -362,17 +365,50 @@
             return credential(token).then(function (fingerprint) {
             var items = queue(), item = { op: crypto.randomUUID().replace(/-/g, ''), session: options.tab, owner: choiceOwner || null, credential: fingerprint,
                 form: { kind: card.dataset.kind || 'pool', a: a, b: b, choice: choice, proof: card.dataset.proof || '' }, created: Date.now() };
+            card.dataset.scoreOp = item.op;  // the feedback belongs to this exact gesture, even when timestamps coincide
             if (item.form.kind === 'daily') {
                 Object.assign(item.form, { day: card.dataset.day, seed: card.dataset.seed, position: card.dataset.position });
                 var localKey = 'eupoiia-daily-' + item.form.day + '-' + choiceScope;
                 var local = stored(localKey, { day: item.form.day, seed: item.form.seed, voted: [], done: 0 });
-                local.voted = Array.from(new Set(local.voted.concat([key(a, b)]))); local.done = local.voted.length;
-                keep(localKey, local);
+                var round = stored(localKey + '-again', null);
+                if (round && round.seed === item.form.seed) {  // a Play again card: its own set's count, and the day's pairs so far
+                    round.voted = Array.from(new Set(round.voted.concat([key(a, b)]))); round.all = Array.from(new Set((round.all || []).concat([key(a, b)])));
+                    keep(localKey + '-again', round);
+                } else { local.voted = Array.from(new Set(local.voted.concat([key(a, b)]))); local.done = local.voted.length; keep(localKey, local); }
             }
             items.push(item);
             if (!saveQueue(items)) { options.notice('Keep this tab open until your vote is saved.'); }
             mark(a, b, choiceScope); paused = false; flush();
             });
+        }
+        // Play again (Eric, 11/28). A day is twenty contenders and a seed pairs them into ten; the day's file holds a bank of
+        // seeds beside the player's own. Kept per day and player in this browser: {seed, voted (this set), played (seeds),
+        // all (every pair voted in Play again that day)}. The service takes a vote from another stored order only once the
+        // player's ten are done, and a pair that comes back replaces the earlier vote there (record_the_vote).
+        function againKey(day) { return dailyKey(day) + '-again'; }
+        function waiting(day) { return queue().some(function (item) { return pendingHere(item) && item.form.kind === 'daily' && item.form.day === day; }); }
+        function roundOpen(round, day) { return round.voted.length < 10 || waiting(day); }  // cards left, or its last answer still due
+        function nextSet() {  // an order not played yet, with the fewest pairs already voted on that day; null when none is left
+            if (!dailyState || !dailyState.finished || !dailyData || dailyData.day !== dailyState.day) return null;
+            var round = stored(againKey(dailyState.day), {}), played = new Set([dailyState.seed].concat(round.played || []));
+            var met = new Set((dailyState.voted || []).concat(round.all || [])), best = [], fewest = 11;
+            Object.keys(dailyData.orders).forEach(function (seed) {
+                if (played.has(seed)) return;
+                var repeats = dailyData.orders[seed].filter(function (pair) { return met.has(key(pair[0], pair[1])); }).length;
+                if (repeats < fewest) { best = [seed]; fewest = repeats; } else if (repeats === fewest) best.push(seed);
+            });
+            return best.length ? { seed: best[Math.floor(Math.random() * best.length)], voted: [], played: Array.from(played).slice(1), all: round.all || [] } : null;
+        }
+        function again() {
+            var next = nextSet();
+            if (!next) return false;
+            next.played.push(next.seed); keep(againKey(dailyState.day), next);
+            return true;
+        }
+        function dayState() {  // while a Play again set is open: its own count, and no result until its last vote is saved
+            var round = dailyState && dailyState.finished ? stored(againKey(dailyState.day), null) : null;
+            if (!round || !round.seed) return dailyState;
+            return Object.assign({}, dailyState, { done: Math.min(10, round.voted.length), result_html: roundOpen(round, dailyState.day) ? null : dailyState.result_html });
         }
         function shared(day, handle, seed) {
             day = day || nyDay();
@@ -452,7 +488,7 @@
         window.addEventListener('online', function () { paused = false; timer = null; flush(); });
         window.addEventListener('storage', function (event) { if (event.key === QUEUE) flush(); });
         return { ready: ready, data: data, load: load, choose: choose, identity: identity, shared: shared, board: board, contender: contender,
-            state: function () { return dailyState; }, fillPool: fillPool, flush: flush };
+            state: dayState, again: again, more: function () { return !!nextSet(); }, fillPool: fillPool, flush: flush };
     }
     window.eupoiiaStatic = { create: create, today: nyDay };
 })();
