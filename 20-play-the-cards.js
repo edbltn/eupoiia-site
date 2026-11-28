@@ -1128,6 +1128,7 @@
     document.addEventListener('keydown', function (event) {
         var choice = KEYS[event.key];
         if (!choice || event.metaKey || event.ctrlKey || event.altKey || event.repeat || event.isComposing) return;
+        if (document.getElementById('feedback-modal') && !document.getElementById('feedback-modal').hidden) return;
         if (event.target.closest('.account-menu') || (accountMenu && accountMenu.classList.contains('is-open'))) return;
         if (event.target.closest('input, textarea, select, [contenteditable], details')) return;  // typing, or reading an intro
         if (event.key === ' ' && event.target.closest('button, a')) return;  // Space presses a focused button

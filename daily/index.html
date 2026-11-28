@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <script src="/18-domain-handoff.js?v=d8c312cd" data-api="https://common-good-katze52zaq-uc.a.run.app" data-source="https://sphericalharmonics.org"></script>
+    <script src="/18-domain-handoff.js?v=4d0cc2f3" data-api="https://common-good-katze52zaq-uc.a.run.app" data-source="https://sphericalharmonics.org"></script>
     
     <title>A Daily 10 result · Eupoiia Index</title>
     <link rel="preload" href="/assets/fonts/lmroman12-regular.woff2" as="font" type="font/woff2" crossorigin>
@@ -36,7 +36,7 @@
             }
         })();
     </script>
-    <link rel="icon" type="image/svg+xml" href="/mark-small.svg?v=d8c312cd">
+    <link rel="icon" type="image/svg+xml" href="/mark-small.svg?v=4d0cc2f3">
     <style>
         :root, :root[data-theme="dark"] {
             --serif: "LM Roman 12", Georgia, serif;
@@ -251,11 +251,11 @@
         .progress-bar { height: 6px; border: 0.5px solid var(--rule); border-radius: 3px; overflow: hidden; }
         .progress-bar span { display: block; height: 100%; width: 0; background: var(--sienna); transition: width 0.3s ease; }
         .progress-label { font-size: var(--fs-small); color: var(--ink-soft); text-align: center; margin-top: 0.3rem; }
-        .modal { position: fixed; inset: 0; z-index: 20; background: rgba(27, 24, 19, 0.45); display: flex; align-items: flex-start;
+        .modal, #feedback-modal { position: fixed; inset: 0; z-index: 20; background: rgba(27, 24, 19, 0.45); display: flex; align-items: flex-start;
                  justify-content: center; overflow-y: auto; padding: 1.5rem 0.8rem; }
-        .modal[hidden] { display: none; }
-        .modal-box { position: relative; background: var(--paper); border: 1px solid var(--rule); border-radius: 6px; max-width: 36rem; width: 100%; padding: 1.4rem 1.2rem; }
-        .modal-close { position: absolute; top: 2px; right: 2px; width: 44px; height: 44px; padding: 0; display: grid; place-items: center; background: none; border: 0; cursor: pointer; color: var(--ink-soft); border-radius: 50%; }
+        .modal[hidden], #feedback-modal[hidden] { display: none; }
+        .modal-box, #feedback-modal .feedback-box { position: relative; background: var(--paper); border: 1px solid var(--rule); border-radius: 6px; max-width: 36rem; width: 100%; padding: 1.4rem 1.2rem; }
+        .modal-close, #feedback-modal .feedback-close { position: absolute; top: 2px; right: 2px; width: 44px; height: 44px; padding: 0; display: grid; place-items: center; background: none; border: 0; cursor: pointer; color: var(--ink-soft); border-radius: 50%; }
         .modal-close svg { width: 18px; height: 18px; display: block; }
         .modal-close:focus { outline: none; }
         .modal-close:focus-visible { outline: 2px solid var(--ink); outline-offset: -6px; }
@@ -512,6 +512,18 @@
             .sub-tabs a { box-sizing: border-box; padding-bottom: 12px; margin-bottom: -12px; }
             .sub-tabs a[aria-current="page"]::after { top: calc(16px + 0.9em); }
         }
+        #feedback-toggle { position: absolute; left: var(--gutter); top: 50%; transform: translateY(-50%); min-height: 44px; padding: 0 0.55rem;
+            border: 1px solid var(--rule); border-radius: var(--control-radius); background: var(--paper); color: var(--ink); font: inherit; cursor: pointer; }
+        @media (max-width: 540px) { #feedback-toggle { font-size: 0.8rem; padding: 0 0.3rem; } }
+        @media (min-width: 541px) and (max-width: 700px) {
+            .masthead h1 { font-size: 1.7rem; }
+            .masthead-brand { --logo-w: 32px; --brand-gap: 0.5rem; }
+            .masthead .logo { width: var(--logo-w); }
+        }
+        #feedback-modal label { display: block; margin: 1rem 0 0.3rem; }
+        #feedback-modal textarea, #feedback-modal input { box-sizing: border-box; width: 100%; font: inherit; color: var(--ink); background: var(--paper); border: 1px solid var(--rule); padding: 0.5rem; }
+        #feedback-modal textarea { min-height: 8rem; resize: vertical; }
+        #feedback-modal button[type=submit] { margin-top: 1rem; min-height: 44px; padding: 0 1rem; font: inherit; color: var(--ink); background: var(--paper); border: 1px solid var(--rule); border-radius: var(--control-radius); cursor: pointer; }
         .how p:last-child { margin-bottom: 0; }
         @media (max-width: 1023px) { .header-tools { min-height: 44px; } }
         @media (max-width: 540px) { .half { padding: 0.6rem 0.45rem; } .half h3 { font-size: var(--fs-body); } .half .gist { font-size: var(--fs-small); } .board { font-size: var(--fs-small); } }
@@ -522,8 +534,9 @@
 
     <header class="masthead">
         <div class="masthead-lockup">
+            <button type="button" id="feedback-toggle">Feedback</button>
             <div class="masthead-brand">
-                <img src="/mark.svg?v=d8c312cd" alt="" class="logo">
+                <img src="/mark.svg?v=4d0cc2f3" alt="" class="logo">
                 <div class="brand-name">
                     <h1><a href="/">Eupoiia Index</a></h1>
                     <button type="button" id="name-info" aria-label="What does Eupoiia mean?" aria-describedby="name-info-text" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9.5"/><path d="M12 11v6" stroke-linecap="round"/><circle cx="12" cy="7.6" r="0.6" fill="currentColor"/></svg></button>
@@ -584,6 +597,15 @@
         <div class="modal" hidden role="dialog" aria-modal="true" aria-label="Your Daily 10">
             <div class="modal-box" tabindex="-1"><button type="button" class="modal-close" aria-label="Close"><svg viewBox="0 0 18 18" aria-hidden="true" focusable="false"><path d="M3 3l12 12M15 3L3 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none"/></svg></button><div class="modal-body"></div></div>
         </div>
+        <div id="feedback-modal" hidden role="dialog" aria-modal="true" aria-labelledby="feedback-title">
+            <div class="feedback-box"><button type="button" class="feedback-close" aria-label="Close">×</button>
+                <h2 id="feedback-title">Feedback</h2>
+                <form id="feedback-form"><label for="feedback-message">What should change?</label><textarea id="feedback-message" name="message" maxlength="2000" required></textarea>
+                    <label for="feedback-contact">How can we reach you? (optional)</label><input id="feedback-contact" name="contact" maxlength="200">
+                    <button type="submit">Send</button><p id="feedback-error" role="status"></p></form>
+                <p id="feedback-thanks" role="status" hidden>Thank you for your feedback.</p>
+            </div>
+        </div>
         <noscript><p class="note">This page needs JavaScript to fetch the matchups.</p></noscript>
 
         
@@ -633,13 +655,14 @@
             });
         })();
     </script>
-    <script src="/16-show-a-popover.js?v=d8c312cd"></script>
+    <script src="/16-show-a-popover.js?v=4d0cc2f3"></script>
+    <script defer src="/26-send-feedback.js?v=4d0cc2f3"></script>
     
-    <script type="application/json" id="cgi-static-bootstrap">{"manifest":{"built_at":1795808348,"catalog":["catalog-00-623a5dc5065dae4c.json","catalog-01-0686a52144b2db6f.json","catalog-02-f08d9dc67fd5ca33.json","catalog-03-38f344df98c0cc3b.json","catalog-04-f9b7cbbf7c4fd86d.json","catalog-05-ab30138c1e3ae6b0.json","catalog-06-0c462a00e36a97df.json","catalog-07-f9916bd5225f1c0e.json","catalog-08-b9609c840c0259ff.json","catalog-09-f6b59eeb33d147aa.json","catalog-10-2f481c978c108726.json","catalog-11-f199b7de9035fad3.json","catalog-12-cd5cd5036e2cd6d0.json","catalog-13-8bac34bedf59f6fc.json","catalog-14-d26dfa80f575f1b1.json","catalog-15-1156465f1ebe8946.json","catalog-16-3ff322b479dd3701.json","catalog-17-544cf412fa24a41b.json","catalog-18-e48b761ce079e7bf.json","catalog-19-f36ba2b16a981bfe.json","catalog-20-e94d1e65db8631a1.json","catalog-21-aba51932cec2eb68.json","catalog-22-9244b423f892ffeb.json","catalog-23-3e534b39fefcff33.json","catalog-24-321de0e435c3d026.json","catalog-25-d9f3ebf70a0399af.json","catalog-26-e3968110b354674b.json","catalog-27-c5e1316560656982.json","catalog-28-15da3434bf0e62a6.json","catalog-29-7280e5a87340d6a3.json","catalog-30-e44b7c6d605c3def.json","catalog-31-11879b608aec5e6b.json"],"daily":{"2026-11-17":"daily-2026-11-17-9d6f4fa0d98e72b3.json","2026-11-18":"daily-2026-11-18-e816edd5af7c1463.json","2026-11-19":"daily-2026-11-19-ce6bb5fac5df9743.json","2026-11-20":"daily-2026-11-20-7271dcd847c37114.json","2026-11-21":"daily-2026-11-21-d58a4cd434bdb4ae.json","2026-11-22":"daily-2026-11-22-77af1dba1f9e9e09.json","2026-11-23":"daily-2026-11-23-118e8f88ea3f6178.json","2026-11-24":"daily-2026-11-24-aa164aab5dada063.json","2026-11-25":"daily-2026-11-25-07d9b614548012c7.json","2026-11-26":"daily-2026-11-26-666a9ba4f49ab4ef.json","2026-11-27":"daily-2026-11-27-5263d3820799dc10.json","2026-11-28":"daily-2026-11-28-c38098ff23976565.json"},"files":{"contenders":"contenders-7287c3f7efb03c97.json","deck_first":"deck-first-30a614a6a26d758c.json","deck_pool":"deck-pool-813ca12f6d326255.json","players_all":"players-all-728cac3aaa7c7f30.json","players_today":"players-today-9209cc869e5f68b0.json","top":"top-eec50584f9a51a20.json"},"results":{"2026-11-17":"results-2026-11-17-e191a275487feedd.json","2026-11-18":"results-2026-11-18-b1d9906d2d6c9c61.json","2026-11-19":"results-2026-11-19-1b03e3175d43739d.json","2026-11-20":"results-2026-11-20-f1025c33f2d0883a.json","2026-11-21":"results-2026-11-21-c15b417f757a69b3.json","2026-11-22":"results-2026-11-22-7a5c835b5572b3e5.json","2026-11-23":"results-2026-11-23-cbe219f6baf21bba.json","2026-11-24":"results-2026-11-24-c47f85d4506d3976.json","2026-11-25":"results-2026-11-25-d3acc15c2afae3a1.json","2026-11-26":"results-2026-11-26-a52147c597e4974c.json","2026-11-27":"results-2026-11-27-304be1340bb9d69f.json"},"revision":1064009,"today":"2026-11-27","v":1},"files":{}}</script>
-    <script defer src="/22-static-data.js?v=d8c312cd"></script>
-    <script defer src="/25-search-the-boards.js?v=d8c312cd"></script>
+    <script type="application/json" id="cgi-static-bootstrap">{"manifest":{"built_at":1795887919,"catalog":["catalog-00-623a5dc5065dae4c.json","catalog-01-0686a52144b2db6f.json","catalog-02-f08d9dc67fd5ca33.json","catalog-03-38f344df98c0cc3b.json","catalog-04-f9b7cbbf7c4fd86d.json","catalog-05-ab30138c1e3ae6b0.json","catalog-06-0c462a00e36a97df.json","catalog-07-f9916bd5225f1c0e.json","catalog-08-b9609c840c0259ff.json","catalog-09-f6b59eeb33d147aa.json","catalog-10-2f481c978c108726.json","catalog-11-f199b7de9035fad3.json","catalog-12-cd5cd5036e2cd6d0.json","catalog-13-8bac34bedf59f6fc.json","catalog-14-d26dfa80f575f1b1.json","catalog-15-1156465f1ebe8946.json","catalog-16-3ff322b479dd3701.json","catalog-17-544cf412fa24a41b.json","catalog-18-e48b761ce079e7bf.json","catalog-19-f36ba2b16a981bfe.json","catalog-20-e94d1e65db8631a1.json","catalog-21-aba51932cec2eb68.json","catalog-22-9244b423f892ffeb.json","catalog-23-3e534b39fefcff33.json","catalog-24-321de0e435c3d026.json","catalog-25-d9f3ebf70a0399af.json","catalog-26-e3968110b354674b.json","catalog-27-c5e1316560656982.json","catalog-28-15da3434bf0e62a6.json","catalog-29-7280e5a87340d6a3.json","catalog-30-e44b7c6d605c3def.json","catalog-31-11879b608aec5e6b.json"],"daily":{"2026-11-17":"daily-2026-11-17-9d6f4fa0d98e72b3.json","2026-11-18":"daily-2026-11-18-e816edd5af7c1463.json","2026-11-19":"daily-2026-11-19-ce6bb5fac5df9743.json","2026-11-20":"daily-2026-11-20-7271dcd847c37114.json","2026-11-21":"daily-2026-11-21-d58a4cd434bdb4ae.json","2026-11-22":"daily-2026-11-22-77af1dba1f9e9e09.json","2026-11-23":"daily-2026-11-23-118e8f88ea3f6178.json","2026-11-24":"daily-2026-11-24-aa164aab5dada063.json","2026-11-25":"daily-2026-11-25-07d9b614548012c7.json","2026-11-26":"daily-2026-11-26-666a9ba4f49ab4ef.json","2026-11-27":"daily-2026-11-27-5263d3820799dc10.json","2026-11-28":"daily-2026-11-28-c38098ff23976565.json","2026-11-29":"daily-2026-11-29-4c8835b09fa6c07c.json"},"files":{"contenders":"contenders-7287c3f7efb03c97.json","deck_first":"deck-first-081305bfcf548331.json","deck_pool":"deck-pool-5b063cc68c43acff.json","players_all":"players-all-27c5e14d8e998ed6.json","players_today":"players-today-ba5b85d275c3177a.json","top":"top-94e7aaeaa74bee88.json"},"results":{"2026-11-17":"results-2026-11-17-e191a275487feedd.json","2026-11-18":"results-2026-11-18-b1d9906d2d6c9c61.json","2026-11-19":"results-2026-11-19-1b03e3175d43739d.json","2026-11-20":"results-2026-11-20-f1025c33f2d0883a.json","2026-11-21":"results-2026-11-21-c15b417f757a69b3.json","2026-11-22":"results-2026-11-22-7a5c835b5572b3e5.json","2026-11-23":"results-2026-11-23-cbe219f6baf21bba.json","2026-11-24":"results-2026-11-24-c47f85d4506d3976.json","2026-11-25":"results-2026-11-25-d3acc15c2afae3a1.json","2026-11-26":"results-2026-11-26-a52147c597e4974c.json","2026-11-27":"results-2026-11-27-304be1340bb9d69f.json","2026-11-28":"results-2026-11-28-a8a1b8684db3db99.json"},"revision":1133345,"today":"2026-11-28","v":1},"files":{}}</script>
+    <script defer src="/22-static-data.js?v=4d0cc2f3"></script>
+    <script defer src="/25-search-the-boards.js?v=4d0cc2f3"></script>
     
-    <script defer src="/24-check-a-username.js?v=d8c312cd"></script>
-    <script defer src="/20-play-the-cards.js?v=d8c312cd"></script>
+    <script defer src="/24-check-a-username.js?v=4d0cc2f3"></script>
+    <script defer src="/20-play-the-cards.js?v=4d0cc2f3"></script>
 </body>
 </html>
