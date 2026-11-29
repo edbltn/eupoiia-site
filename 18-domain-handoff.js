@@ -39,13 +39,22 @@
             localStorage.setItem('sh-theme',payload.theme); document.documentElement.dataset.theme = payload.theme;
         }
         if (existing || !payload.code || new URLSearchParams(location.hash.slice(1)).has('email') || new URLSearchParams(location.search).has('login')) return;
-        var controller = new AbortController(), timer = setTimeout(function () { controller.abort(); }, 10000);
-        return fetch(api + '/auth/handoff/redeem', {method:'POST',body:new URLSearchParams({code:payload.code}),signal:controller.signal,credentials:'omit',referrerPolicy:'no-referrer'})
-            .then(function (r) { if (!r.ok) throw new Error(); return r.json(); })
+        var form = new URLSearchParams({code:payload.code}), deadline = Date.now() + 20000;
+        function attempt() {
+            var controller = new AbortController(), timer = setTimeout(function () { controller.abort(); }, Math.min(10000, Math.max(1, deadline - Date.now())));
+            return fetch(api + '/auth/handoff/redeem', {method:'POST',body:form,signal:controller.signal,credentials:'omit',referrerPolicy:'no-referrer'})
+                .finally(function () { clearTimeout(timer); })
+                .then(function (r) {
+                    var wait = Math.max(250, (Number(r.headers.get('Retry-After')) || 1) * 1000);
+                    if (r.status === 503 && Date.now() + wait < deadline) return new Promise(function (resolve) { setTimeout(resolve, wait); }).then(attempt);
+                    if (!r.ok) throw new Error(); return r.json();
+                });
+        }
+        return attempt()
             .then(function (answer) {
                 if (!/^[A-Za-z0-9_-]{43}$/.test(answer.token)) throw new Error();
                 document.cookie = 'cgi_session=' + answer.token + '; Path=/; Max-Age=2592000; SameSite=Lax' + (location.protocol === 'https:' ? '; Secure' : '');
                 if (!document.cookie.includes('cgi_session=' + answer.token)) throw new Error();
-            }).finally(function () { clearTimeout(timer); });
+            });
     }).catch(failed);
 })();

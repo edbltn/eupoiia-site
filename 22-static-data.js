@@ -114,6 +114,10 @@
             body.set('op', item.op); body.set('session', item.session);
             if (item.owner) body.set('owner', item.owner);
             options.send('/votes', { method: 'POST', body: body }).then(function (response) {
+                if (response.status === 503) {
+                    options.notice('Your vote is waiting for the server. It will save automatically.', 'drain');
+                    later(1000); return;
+                }
                 return response.json().then(function (answer) {
                     if (answer.status === 'saved' || (answer.status === 'refused' && answer.reason === 'already_voted')) {
                         remove(item.op); attempts = 0;

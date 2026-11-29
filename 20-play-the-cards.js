@@ -55,11 +55,9 @@
         return '<p class="note">Couldn\'t reach the server. Reload the page to try again.</p>';
     }
 
-    // Every request gives up after 10 s, so a hung connection can't freeze the page.
+    // A drain retries the same body/ticket/op for up to 20 s; each connection has a 10 s limit.
     function send(path, options) {
-        var controller = new AbortController();
-        var timer = setTimeout(function () { controller.abort(); }, 10000);
-        options = Object.assign({ signal: controller.signal }, options);
+        options = Object.assign({}, options);
         if (staticMode) {
             options.method = options.method || 'POST';
             var form = new URLSearchParams(options.body || '');
@@ -71,7 +69,20 @@
             if (sessionToken()) who['X-Auth'] = sessionToken();
             options.headers = Object.assign(who, options.headers);
         }
-        return fetch(api + path, options).finally(function () { clearTimeout(timer); });
+        var deadline = Date.now() + 20000;
+        function attempt() {
+            var controller = new AbortController();
+            var timer = setTimeout(function () { controller.abort(); }, Math.min(10000, Math.max(1, deadline - Date.now())));
+            return fetch(api + path, Object.assign({}, options, { signal: controller.signal }))
+                .finally(function () { clearTimeout(timer); })
+                .then(function (response) {
+                    if (response.status !== 503) return response;
+                    var wait = Math.max(250, (Number(response.headers.get('Retry-After')) || 1) * 1000);
+                    if (Date.now() + wait >= deadline) return response;
+                    return new Promise(function (resolve) { setTimeout(resolve, wait); }).then(attempt);
+                });
+        }
+        return attempt();
     }
 
     function get(path) {
@@ -81,7 +92,10 @@
                 p:query.get('p') || '', daily:mode === 'daily' || mode === 'pair' && day ? '1' : '',
                 board:mode === 'players' ? query.get('board') || 'today' : ''}) });
         } else if (early && early.request && early.path === path) {
-            request = early.request; early.request = null;
+            request = early.request.then(function (response) {
+                return response.status === 503 ? send(path) : response;
+            });
+            early.request = null;
         } else request = send(path);
         return request.then(function (response) {
             if (!response.ok && response.status !== 400 && response.status !== 409 && response.status !== 429) throw new Error(response.status);
@@ -636,6 +650,8 @@
             refresh:function () { refreshAccount(false); }, notice:staticNotice,
             saved:function (answer, item) {
                 learnFunnyName();
+                var waiting = accountPanel.querySelector('.vote-error[data-drain-wait]');
+                if (waiting) waiting.remove();
                 if (!deck) return;
                 if (answer.counted_html) result.innerHTML = answer.counted_html;
                 if (window.eupoiiaScore) window.eupoiiaScore.show(answer, item && item.created, item && item.op);  // what the vote did to the score
@@ -655,9 +671,10 @@
                 } else staticNotice(answer.message || "This vote couldn't be saved. Please try another card.");
             }});
     }
-    function staticNotice(message) {
+    function staticNotice(message, kind) {
         var note = accountPanel.querySelector('.vote-error');
         if (!note) { note = document.createElement('p'); note.className = 'note vote-error'; note.setAttribute('role','status'); accountPanel.append(note); }
+        note.toggleAttribute('data-drain-wait', kind === 'drain');
         note.textContent = message; menuOpen(true);
     }
 
