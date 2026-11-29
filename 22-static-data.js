@@ -462,7 +462,7 @@
                 : provisional.length ? 'No ranked players yet.' : !players ? 'No votes yet.' : view === 'today' ? "No one has voted in the Daily 10 yet." : 'No one has voted yet.') + '</td></tr>';
             html += '</tbody></table>';
             if (provisional.length) {
-                html += '<p class="unranked-head">Provisional</p><table class="board"><thead><tr><th class="num"></th><th>Name</th><th class="num">Votes</th><th class="num wide">Foresight</th></tr></thead><tbody>';
+                html += '<table class="board"><thead><tr><th class="num"></th><th>Name</th><th class="num">Votes</th><th class="num wide">Foresight</th></tr></thead><tbody>';
                 provisional.forEach(function (row) {
                     html += '<tr' + (boardKey && row.key === boardKey ? ' class="me"' : '') + '><td class="num"></td><td>' + escape(row.name) + '</td><td class="num">' + Number(row.n) + '</td><td class="num wide">' + (row.foresight == null ? '—' : Math.round(row.foresight)) + '</td></tr>';
                 });
