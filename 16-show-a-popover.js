@@ -1,13 +1,9 @@
-// One popover for every (i): the header's definition of the name, the (i) beside each name on a card, and the one
-// in a leaderboard row. Hover (mouse) or keyboard focus previews it; a click or tap pins it open, so its text can be
-// selected and its links followed. A click or tap outside it, Escape, or the icon again closes it. One is open at a time.
-//
-// An (i) is a button; its text box is the element named by aria-describedby, else the .info-text right after it.
-// A box marked data-lazy is filled the first time it opens, from `eupoiiaPopover.provide(button)` (a string of
-// HTML, or a promise of one), so a board of rows holds no text until someone asks.
+// Shared popovers for header and card info buttons and leaderboard name links. Mouse hover and keyboard focus
+// preview them; buttons pin on click, while a board name pins on the first touch and navigates on the second.
+// Escape or a click outside closes the preview. A lazy box is filled on first open from eupoiiaPopover.provide.
 (function () {
     'use strict';
-    var current = null, attached = new WeakSet();
+    var current = null, attached = new WeakSet(), nextId = 0;
 
     function boxOf(button) {
         var id = button.getAttribute('aria-describedby'), named = id && document.getElementById(id);
@@ -66,6 +62,10 @@
         var box = boxOf(button);
         if (!box || attached.has(button)) return;
         attached.add(button);
+        if (button.classList.contains('board-name')) {
+            if (!box.id) box.id = 'board-info-' + (++nextId);
+            button.setAttribute('aria-describedby', box.id);
+        }
         var hovered = false, focused = false, pinned = false, dismissed = false, leaving = 0, filled = !box.hasAttribute('data-lazy');
         var self = {
             button: button, box: box,
@@ -106,7 +106,14 @@
         [button, box].forEach(function (el) { el.addEventListener('pointerenter', enter); el.addEventListener('pointerleave', leave); });
         button.addEventListener('focus', function () { focused = button.matches(':focus-visible'); dismissed = false; render(); });
         button.addEventListener('blur', function () { focused = false; render(); });
-        button.addEventListener('click', function () {
+        var touchActivation = false;
+        button.addEventListener('pointerdown', function (e) { touchActivation = e.pointerType === 'touch'; });
+        button.addEventListener('click', function (e) {
+            if (button.classList.contains('board-name')) {
+                if (touchActivation && !pinned) { e.preventDefault(); pinned = true; dismissed = false; render(); }
+                touchActivation = false;
+                return;
+            }
             if (pinned) { focused = false; close(); } else { pinned = true; dismissed = false; render(); }
         });
     }
@@ -122,15 +129,15 @@
     window.addEventListener('resize', function () { if (current && !current.box.hidden) place(current.button, current.box); });
 
     function scan(root) {
-        (root || document).querySelectorAll('button.info, #name-info').forEach(attach);
+        (root || document).querySelectorAll('button.info, #name-info, a.board-name').forEach(attach);
     }
     window.eupoiiaPopover = { attach: attach, scan: scan, close: function () { if (current) current.close(); }, provide: null };
     scan();
-    // Cards and board rows are drawn after the page loads, so a new (i) anywhere is picked up as it appears.
+    // Cards and board rows are drawn after the page loads, so new triggers are picked up as they appear.
     new MutationObserver(function (records) {
         records.forEach(function (r) { r.addedNodes.forEach(function (n) {
             if (n.nodeType !== 1) return;
-            if (n.matches('button.info, #name-info')) attach(n); else scan(n);
+            if (n.matches('button.info, #name-info, a.board-name')) attach(n); else scan(n);
         }); });
     }).observe(document.documentElement, { childList: true, subtree: true });
 })();
