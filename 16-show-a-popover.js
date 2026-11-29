@@ -124,7 +124,7 @@
     function scan(root) {
         (root || document).querySelectorAll('button.info, #name-info').forEach(attach);
     }
-    window.eupoiiaPopover = { attach: attach, scan: scan, provide: null };
+    window.eupoiiaPopover = { attach: attach, scan: scan, close: function () { if (current) current.close(); }, provide: null };
     scan();
     // Cards and board rows are drawn after the page loads, so a new (i) anywhere is picked up as it appears.
     new MutationObserver(function (records) {

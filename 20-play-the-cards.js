@@ -1037,12 +1037,25 @@
         // Picture and control surfaces remain available for the intentional swipe-up shortcut.
         return !!target.closest('h3, .gist, .intro');
     }
+    var tapPick = null, lastCardScroll = 0;
+    function tapSurface(target) {
+        if (target.closest('button, .info-text, summary, details')) return null;
+        return target.closest('.half > .picture, .half h3');
+    }
+    document.addEventListener('scroll', function () {
+        lastCardScroll = Date.now();
+        if (tapPick) tapPick.moved = true;
+    }, {capture:true, passive:true});
     deck.addEventListener('pointerdown', function (event) {
         var card = top();
         if (!event.isPrimary || event.button !== 0) return;
+        tapPick = null;
         clearGlow();  // every fresh primary gesture starts with both viewport edges dark
         if (!card || busy || !card.contains(event.target)) return;
         if (event.target.closest('.info-text')) return;  // an open (i)'s text is for selecting and reading, never for a swipe; the (i) itself is a button like the rest
+        var surface = tapSurface(event.target);
+        if (surface) tapPick = {surface:surface, card:card, id:event.pointerId,
+            x:event.clientX, y:event.clientY, moved:Date.now()-lastCardScroll<150, complete:false, valid:false};
         var bounds = card.getBoundingClientRect();
         if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) return;
         drag = { card: card, id: event.pointerId, x: event.clientX, y: event.clientY, dx: 0, dy: 0,
@@ -1069,6 +1082,7 @@
         scheduleFeedback();
     }
     deck.addEventListener('pointermove', function (event) {
+        if (tapPick && event.pointerId === tapPick.id && Math.hypot(event.clientX-tapPick.x,event.clientY-tapPick.y)>8) tapPick.moved=true;
         if (drag && event.pointerId === drag.id) moveDrag(event.clientX, event.clientY);
     });
     // Native vertical scrolling stays available until an eligible left/right/up gesture is chosen.
@@ -1078,6 +1092,11 @@
         if (drag && drag.state === 'dragging' && event.cancelable) event.preventDefault();
     }, { passive: false });
     function release(event) {
+        if (tapPick && event.pointerId === tapPick.id) {
+            tapPick.complete = true;
+            if (event.type !== 'pointerup' || Math.hypot(event.clientX-tapPick.x,event.clientY-tapPick.y)>8) tapPick.moved = true;
+            tapPick.valid = event.type === 'pointerup' && !tapPick.moved && tapPick.card === top();
+        }
         if (!drag || event.pointerId !== drag.id) return;
         var done = drag;
         drag = null;
@@ -1096,6 +1115,7 @@
         }
     }
     deck.addEventListener('touchstart', function (event) {
+        if (tapPick && event.touches.length > 1) tapPick.moved = true;
         if (drag && event.touches.length > 1) release({ pointerId: drag.id, type: 'pointercancel' });
         else if (drag && drag.state === 'pending') drag.eligible = drag.eligible && mayDrag(drag.card);
     }, { passive: true });
@@ -1110,6 +1130,15 @@
         if (dragged) {
             dragged = false;
             if (event.detail !== 0) { event.preventDefault(); return; }  // suppress pointer clicks, preserve keyboard activation
+        }
+        var surface = tapSurface(event.target);
+        if (surface && event.detail !== 0) {
+            event.preventDefault();  // the picture's author/license link remains keyboard accessible
+            var pick = tapPick; tapPick = null;
+            if (pick && pick.complete && pick.valid && pick.surface === surface && pick.card === top()) {
+                choose(surface.closest('.half-a') ? 'a' : 'b', pick.card);
+            }
+            return;
         }
         var button = event.target.closest('[data-choice]');
         if (button) choose(button.dataset.choice, button.closest('.card'));
@@ -1144,7 +1173,7 @@
     document.addEventListener('click', function (event) {  // the result modal and its buttons
         if (event.target.closest('.modal-close, [data-play-shared], [data-go-random]') || event.target === modal) closeResult();
         // Play again: the day's next set, in this Daily 10. Its votes keep moving the day's score.
-        if (event.target.closest('[data-play-again]') && staticClient && staticClient.again()) { modal.hidden = true; deck.innerHTML = ''; load(); }
+        if (event.target.closest('[data-play-again]') && staticClient && staticClient.again()) { modal.hidden = true; if (window.eupoiiaScore) window.eupoiiaScore.clear(); deck.innerHTML = ''; load(); }
         var shareResult = event.target.closest('[data-share-result]');
         if (shareResult) {
             var owner = shareResult.closest('.result-card');

@@ -175,9 +175,22 @@
             flush(); return changed;
             });
         }
+        function imagesRequired() {
+            var source = current || (bootstrap && {manifest:bootstrap.manifest});
+            return !source || source.manifest.require_images !== false;
+        }
+        function pictured(pair, records) {
+            if (!imagesRequired()) return true;
+            var a=records[pair.a],b=records[pair.b];
+            if (a && b) return !!(String(a.image_file || '').trim() && String(b.image_file || '').trim());
+            if (!pair.html) return false;
+            var box=document.createElement('div');box.innerHTML=pair.html;
+            return box.querySelectorAll('.half > .picture img').length===2;
+        }
         function cardHtml(pair, kind, day, seed, position) {
             var box = document.createElement('div'); box.innerHTML = pair.html || renderPair(pair.a, pair.b, poolCards);
             var article = box.querySelector('.card');
+            if (imagesRequired() && article.querySelectorAll('.half > .picture img').length!==2) return '';
             article.dataset.kind = kind || 'pool'; article.dataset.a = pair.a; article.dataset.b = pair.b;
             if (pair.proof) article.dataset.proof = pair.proof;
             if (day) { article.dataset.day = day; article.dataset.seed = seed; article.dataset.position = position; }
@@ -192,7 +205,7 @@
         }
         function availablePool() {
             var pending = new Set(queue().filter(pendingHere).map(function (item) { return key(item.form.a, item.form.b); }));
-            return pool.filter(function (pair) { return !seen.has(key(pair.a, pair.b)) && !pending.has(key(pair.a, pair.b)); });
+            return pool.filter(function (pair) { return pictured(pair,poolCards) && !seen.has(key(pair.a, pair.b)) && !pending.has(key(pair.a, pair.b)); });
         }
         function restorePool() {
             var saved = stored(deckKey(), {});
@@ -255,7 +268,7 @@
                 if (dailyState.result_html && !again) return dailyState.result_html;
                 var set = again ? value.orders[round.seed] : pairs, setSeed = again ? round.seed : selectedSeed, voted = again ? round.voted : dailyState.voted;
                 var done = new Set(voted), remaining = set.map(function (pair, index) { return { pair: pair, index: index }; })
-                    .filter(function (item) { return !done.has(key(item.pair[0], item.pair[1])); });
+                    .filter(function (item) { return pictured({a:item.pair[0],b:item.pair[1]},value.contenders) && !done.has(key(item.pair[0], item.pair[1])); });
                 var rotation = stored(dailyKey(day) + '-skips-' + setSeed, []);
                 function priority(item) { var k = key(item.pair[0], item.pair[1]); if (preferred === k && (!seed || seed === selectedSeed)) return -1; var n = rotation.indexOf(k); return n < 0 ? 0 : n + 1; }
                 remaining.sort(function (a, b) { return priority(a) - priority(b) || a.index - b.index; });
@@ -273,6 +286,7 @@
             h3.replaceChildren(name.slice(0, name.length - tail.length), span);
         }
         function renderPair(a, b, records) {
+            if (!pictured({a:a,b:b},records)) throw new Error('missing card image');
             var box = document.createElement('div'); box.innerHTML = template;
             var article = box.querySelector('.card'); if (!article) throw new Error('no card template');
             article.dataset.token = 'static:' + a + '-' + b; article.dataset.pair = a + '-' + b; article.dataset.kind = 'link';
@@ -341,6 +355,7 @@
                 return Promise.all(candidates).then(function (matches) {
                     var match = matches.find(Boolean); if (!match) throw new Error('missing pair');
                     var a = match.a, b = match.b, rows = match.rows;
+                    if (rows[0].image_hidden || rows[1].image_hidden || !pictured({a:a,b:b},Object.fromEntries([[a,rows[0]],[b,rows[1]]]))) return '<p class="note">These contenders are not available for a matchup.</p>';
                     sharedPair = true;
                     if (day && meContext.pair && meContext.pair.past_html) return meContext.pair.past_html;
                     if (day) return dailyCards(day, seed, key(a,b));
