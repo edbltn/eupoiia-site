@@ -786,6 +786,7 @@
         showShared(shared);
     }
     function showResult(card) {
+        result.innerHTML = '';
         if (sharedActive) {
             deferredOwnResult = card; showProgress(10);
             sharedNotice("You already finished this day's Daily 10. Continue to see your saved result.", 'See your Daily 10');
@@ -822,7 +823,7 @@
         if (finished) { mode = 'daily'; day = finished.dataset.day; seed = finished.dataset.seed || seed; showResult(finished); return; }
         if (!top()) {
             if (slow) deck.innerHTML = slow.outerHTML;
-            else if (staticClient) { var empty = document.createElement('p'); empty.className = 'note'; empty.textContent = message ? message.textContent : 'Saving your Daily 10 result…'; deck.replaceChildren(empty); }
+            else if (staticClient) { result.innerHTML = ''; var empty = document.createElement('p'); empty.className = 'note'; empty.textContent = message ? message.textContent : 'Saving your Daily 10 result…'; deck.replaceChildren(empty); }
             else deck.innerHTML = offline();
         }
         keepDeck();
