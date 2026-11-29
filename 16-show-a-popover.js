@@ -1,5 +1,5 @@
 // Shared popovers for header and card info buttons and leaderboard name links. Mouse hover and keyboard focus
-// preview them; buttons pin on click, while a board name pins on the first touch and navigates on the second.
+// preview them; buttons pin on click, while phone board names navigate directly.
 // Escape or a click outside closes the preview. A lazy box is filled on first open from eupoiiaPopover.provide.
 (function () {
     'use strict';
@@ -66,6 +66,8 @@
             if (!box.id) box.id = 'board-info-' + (++nextId);
             button.setAttribute('aria-describedby', box.id);
         }
+        var boardName = button.classList.contains('board-name'), boardIcon = button.matches('.board td button.info');
+        function activeTrigger() { return !(boardName && matchMedia('(max-width: 540px)').matches) && !(boardIcon && !matchMedia('(max-width: 540px)').matches); }
         var hovered = false, focused = false, pinned = false, dismissed = false, leaving = 0, filled = !box.hasAttribute('data-lazy');
         var self = {
             button: button, box: box,
@@ -100,16 +102,17 @@
             if (open) { current = self; fill(); draw(box); if (opening) place(button, box); } else if (current === self) current = null;
         }
         function close() { pinned = false; dismissed = true; hovered = false; render(); }
-        function enter(e) { if (e.pointerType !== 'mouse' || box.hidden && e.currentTarget === box) return; clearTimeout(leaving); hovered = true; if (e.currentTarget === button) dismissed = false; render(); }
+        function enter(e) { if (!activeTrigger() || e.pointerType !== 'mouse' || box.hidden && e.currentTarget === box) return; clearTimeout(leaving); hovered = true; if (e.currentTarget === button) dismissed = false; render(); }
         // A short grace lets the mouse cross from the icon to the text without the preview closing.
-        function leave(e) { if (e.pointerType !== 'mouse') return; clearTimeout(leaving); leaving = setTimeout(function () { leaving = 0; hovered = false; render(); }, 200); }
+        function leave(e) { if (!activeTrigger() || e.pointerType !== 'mouse') return; clearTimeout(leaving); leaving = setTimeout(function () { leaving = 0; hovered = false; render(); }, 200); }
         [button, box].forEach(function (el) { el.addEventListener('pointerenter', enter); el.addEventListener('pointerleave', leave); });
-        button.addEventListener('focus', function () { focused = button.matches(':focus-visible'); dismissed = false; render(); });
+        button.addEventListener('focus', function () { if (!activeTrigger()) return; focused = button.matches(':focus-visible'); dismissed = false; render(); });
         button.addEventListener('blur', function () { focused = false; render(); });
         var touchActivation = false;
         button.addEventListener('pointerdown', function (e) { touchActivation = e.pointerType === 'touch'; });
         button.addEventListener('click', function (e) {
             if (button.classList.contains('board-name')) {
+                if (!activeTrigger()) return;
                 if (touchActivation && !pinned) { e.preventDefault(); pinned = true; dismissed = false; render(); }
                 touchActivation = false;
                 return;

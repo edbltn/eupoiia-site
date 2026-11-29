@@ -440,7 +440,7 @@
         // Board names share the lazy catalog description with the server-rendered rows.
         function rowName(row) {
             var href = '?c=' + encodeURIComponent(row.qid);
-            return '<a class="board-name" href="' + href + '" data-info-for="' + escape(row.qid).replace(/"/g, '&quot;') + '" aria-expanded="false">' + escape(row.name) + '</a><div class="info-text" role="tooltip" hidden data-lazy></div>';
+            return '<a class="board-name" href="' + href + '" data-info-for="' + escape(row.qid).replace(/"/g, '&quot;') + '" aria-expanded="false">' + escape(row.name) + '</a><button type="button" class="info" aria-label="About ' + escape(row.name).replace(/"/g, '&quot;') + '" aria-expanded="false" data-info-for="' + escape(row.qid).replace(/"/g, '&quot;') + '"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9.5"/><path d="M12 11v6" stroke-linecap="round"/><circle cx="12" cy="7.6" r="0.6" fill="currentColor"/></svg></button><div class="info-text" role="tooltip" hidden data-lazy></div>';
         }
         if (window.eupoiiaPopover) window.eupoiiaPopover.provide = function (button) { return catalog(button.dataset.infoFor).then(function (row) { return row && row.info_html || ''; }); };
         function rowsTable(rows, players, mount, page, view, searching) {
