@@ -77,6 +77,7 @@
                 .finally(function () { clearTimeout(timer); })
                 .then(function (response) {
                     if (response.status !== 503) return response;
+                    if (path === '/votes' && window.eupoiiaScore) window.eupoiiaScore.failed(new URLSearchParams(options.body || '').get('op'));
                     var wait = Math.max(250, (Number(response.headers.get('Retry-After')) || 1) * 1000);
                     if (Date.now() + wait >= deadline) return response;
                     return new Promise(function (resolve) { setTimeout(resolve, wait); }).then(attempt);
@@ -649,21 +650,32 @@
             bootstrap:bootstrapNode ? JSON.parse(bootstrapNode.textContent) : null, home:home, tab:tab, token:sessionToken, send:send,
             refresh:function () { refreshAccount(false); }, notice:staticNotice,
             saved:function (answer, item) {
-                learnFunnyName();
-                var waiting = accountPanel.querySelector('.vote-error[data-drain-wait]');
-                if (waiting) waiting.remove();
-                if (!deck) return;
-                if (answer.counted_html) result.innerHTML = answer.counted_html;
-                if (window.eupoiiaScore) window.eupoiiaScore.show(answer, item && item.created, item && item.op);  // what the vote did to the score
-                var state = staticClient.state();
-                if (state && mode === 'daily') {
-                    showProgress(state.done);
-                    // While a vote is leaving, load() opens the result after the transition. Opening it here
-                    // lets Play again deal a new set while choose() is still busy, silently swallowing its first vote.
-                    if (state.result_html && !busy) take(state.result_html);
+                var token = sessionToken();
+                function confirmed() {
+                    if (token !== sessionToken()) return;
+                    learnFunnyName();
+                    var waiting = accountPanel.querySelector('.vote-error[data-drain-wait]');
+                    if (waiting) waiting.remove();
+                    if (!deck) return;
+                    if (answer.counted_html) result.innerHTML = answer.counted_html;
+                    if (window.eupoiiaScore && (!item || item.op !== dailyResultOp)) window.eupoiiaScore.reconcile(answer, item && item.created, item && item.op);
+                    prefetchScores();
+                    var state = staticClient.state();
+                    if (state && mode === 'daily') {
+                        showProgress(state.done);
+                        // While a vote is leaving, load() opens the result after the transition. Opening it here
+                        // lets Play again deal a new set while choose() is still busy, silently swallowing its first vote.
+                        if (state.result_html && !busy) take(state.result_html);
+                    }
                 }
+                if (item && item.op === dailyResultOp) afterDailyPaint(confirmed);
+                else confirmed();
             },
-            refused:function (answer) {
+            identityChanged:function () { if (dailyPrediction) { withdrawDailyPreview(dailyPrediction.op); dailyPrediction = null; } scorePreviews = new WeakMap(); previewGeneration++; if (window.eupoiiaScore) window.eupoiiaScore.clear(); prefetchScores(); },
+            previewFailed:function (item) { withdrawDailyPreview(item && item.op); if (window.eupoiiaScore) window.eupoiiaScore.failed(item && item.op); },
+            refused:function (answer, item) {
+                withdrawDailyPreview(item && item.op);
+                if (window.eupoiiaScore) window.eupoiiaScore.failed(item && item.op);
                 if (answer.reason === 'seed_conflict' && deck) {
                     result.textContent = "You already started this day's Daily 10. Your original set is kept.";
                     sharedNotice("You already started this day's Daily 10. Continue with your original set.", 'Continue your Daily 10');
@@ -731,7 +743,18 @@
     // The deck is picked once a page load. Until then a card written into the page is an empty frame
     // (.deck[data-pending]) and can't be voted on; shown() ends that.
     var picked = false;
-    function shown() { deck.removeAttribute('data-pending'); }
+    var firstDealFrame = 0;
+    function shown() {
+        if (!deck.hasAttribute('data-pending') || firstDealFrame) return;
+        // A DOM layout can precede WebKit's first rendering update by hundreds of ms.
+        // Keep the bootstrap frame non-interactive until rendering has started; a real
+        // matchup must be presented before its first input can start a score animation.
+        firstDealFrame = requestAnimationFrame(function () {
+            firstDealFrame = requestAnimationFrame(function () {
+                firstDealFrame = 0; deck.removeAttribute('data-pending');
+            });
+        });
+    }
 
     // localStorage can be missing or throw (a private window): then the page simply draws new pairs.
     function remember(key, value) { try { window.localStorage.setItem(key, value); } catch (e) { /* not kept */ } }
@@ -739,6 +762,41 @@
 
     function cards() { return Array.prototype.slice.call(deck.querySelectorAll('.card:not(.leaving)')); }
     function top() { return cards()[0] || null; }
+    var scorePreviews = new WeakMap(), previewGeneration = 0, previewBusy = false, previewPending = false;
+    var dailyPrediction = null, dailyResultOp = '';
+    function prefetchScores() {
+        if (!deck || !window.eupoiiaScore) return;
+        var generation = ++previewGeneration;
+        if (previewBusy) { previewPending = true; return; }
+        var offered = cards().slice(0,3), token = sessionToken(), daily = staticClient && staticClient.state();
+        var batch = offered.map(function (card) {
+            var pair = {a:card.dataset.a || card.querySelector('.half-a').dataset.qid,
+                b:card.dataset.b || card.querySelector('.half-b').dataset.qid, kind:card.dataset.kind || (card.dataset.day ? 'daily' : 'link'),
+                day:card.dataset.day || ''};
+            // A full Daily result needs the whole population's scores. Request it only for the final choice.
+            if (pair.kind === 'daily' && daily && daily.done === 9) { pair.seed = card.dataset.seed; pair.position = Number(card.dataset.position); }
+            return pair;
+        });
+        if (!batch.length) return;
+        previewBusy = true;
+        send('/score-preview', {method:'POST', body:new URLSearchParams({pairs:JSON.stringify(batch)})})
+            .then(function (response) { if (!response.ok) throw new Error('preview'); return response.json(); })
+            .then(function (data) {
+                if (generation !== previewGeneration || token !== sessionToken()) return;
+                data.pairs.forEach(function (pair, i) {
+                    var card = offered[i]; if (!card || !card.isConnected || !pair.outcomes) return;
+                    ['a','b','tie'].forEach(function (choice) {
+                        var outcome = pair.outcomes[choice];
+                        if (!outcome || !outcome.daily || !outcome.daily.result_html) return;
+                        var box = document.createElement('div'); box.innerHTML = outcome.daily.result_html;
+                        outcome.dailyCard = box.querySelector('[data-finished]');
+                    });
+                    scorePreviews.set(card, pair.outcomes); card.dataset.previewReady = '1';
+                    card.dataset.dailyPreviewReady = pair.outcomes.a && pair.outcomes.a.daily && pair.outcomes.a.daily.result_html ? '1' : '';
+                });
+            }).catch(function () {}) // preserve the ordinary queued-vote path if preview is unavailable
+            .finally(function () { previewBusy = false; if (previewPending) { previewPending = false; prefetchScores(); } });
+    }
     function showPictures(card) {
         if (!card) return;
         card.querySelectorAll('.picture img').forEach(function (picture) {
@@ -785,17 +843,67 @@
         }
         showShared(shared);
     }
+    // A finished Daily can paint while its last card is still swiping away.
+    function replaceDeck(html, keepLeaving) {
+        Array.from(deck.children).forEach(function (node) {
+            if (!keepLeaving || !node.classList.contains('leaving')) node.remove();
+        });
+        deck.insertAdjacentHTML('beforeend', html);
+    }
+    function afterDailyPaint(work) {
+        return new Promise(function (resolve, reject) {
+            requestAnimationFrame(function () { requestAnimationFrame(function () {
+                setTimeout(function () { Promise.resolve().then(work).then(resolve,reject); }, 0);
+            }); });
+        });
+    }
+    function showDailyPreview(card, choice, cached, op) {
+        var outcome = cached && cached[choice], html = outcome && outcome.daily && outcome.daily.result_html;
+        var finished = outcome && outcome.dailyCard && outcome.dailyCard.cloneNode(true);
+        if (!finished && html) { var box = document.createElement('div'); box.innerHTML = html; finished = box.querySelector('[data-finished]'); }
+        if (!finished) {
+            finished = document.createElement('div'); finished.className = 'result-card';
+            finished.innerHTML = '<p class="score"><span class="number">—</span> <span class="title"></span></p><p class="description">Calculating score…</p><p class="actions"><button type="button" class="btn" data-go-random>Go to Random mode</button></p>';
+            var current = staticClient && staticClient.state();
+            finished.dataset.finished = ''; finished.dataset.day = card.dataset.day; finished.dataset.seed = current && current.seed || card.dataset.seed;
+        }
+        dailyResultOp = op;
+        finished.dataset.dailyPreview = op;
+        showResult(finished);
+        dailyPrediction = {op:op, card:finished};
+    }
+    function withdrawDailyPreview(op) {
+        if (!dailyPrediction || dailyPrediction.op !== op) return;
+        var card = dailyPrediction.card;
+        card.querySelector('.number').textContent = '—';
+        card.querySelector('.title').textContent = '';
+        card.querySelector('.description').textContent = 'Calculating score…';
+        card.querySelectorAll('.score-factoids, .rank, [data-play-again], [data-share-result]').forEach(function (node) { node.remove(); });
+    }
     function showResult(card) {
         result.innerHTML = '';
         if (sharedActive) {
             deferredOwnResult = card; showProgress(10);
             sharedNotice("You already finished this day's Daily 10. Continue to see your saved result.", 'See your Daily 10');
-            if (!top()) deck.innerHTML = '<p class="note">Done for this day.</p>';
+            if (!top()) replaceDeck('<p class="note">Done for this day.</p>', true);
             return;
         }
         showScoreIdentity(card);
         // Play again needs another of the day's published sets: none on a page without the static data, or once all are played.
         var again = card.querySelector('[data-play-again]'); if (again && !(staticClient && staticClient.more())) again.remove();
+        if (dailyPrediction && !card.hasAttribute('data-daily-preview') &&
+            dailyPrediction.card.dataset.day === card.dataset.day && dailyPrediction.card.dataset.seed === card.dataset.seed) {
+            var current = dailyPrediction.card, focused = document.activeElement;
+            var action = focused && ['data-play-again','data-go-random','data-share-result'].find(function (name) { return focused.hasAttribute(name); });
+            current.replaceChildren.apply(current, Array.from(card.childNodes));
+            Array.from(card.attributes).forEach(function (attr) { current.setAttribute(attr.name,attr.value); });
+            current.removeAttribute('data-daily-preview');
+            dailyPrediction = null;
+            if (action && current.querySelector('[' + action + ']')) current.querySelector('[' + action + ']').focus({preventScroll:true});
+            authViews(); showProgress(10);
+            if (!top()) replaceDeck('<p class="note">Done for this day.</p>', true);
+            return;
+        }
         modal.querySelector('.modal-body').innerHTML = '';
         modal.querySelector('.modal-body').appendChild(card);
         modal.hidden = ['email', 'name', 'inbox', 'error', 'redirect'].includes(authState);
@@ -803,12 +911,12 @@
         else modal.querySelector('.modal-box').focus({ preventScroll: true });
         authViews();
         showProgress(10);
-        if (!top()) deck.innerHTML = '<p class="note">Done for this day.</p>';
+        if (!top()) replaceDeck('<p class="note">Done for this day.</p>', true);
     }
 
     // Add the cards in a fragment to the back of the deck, and show what it says was counted or refused, the
     // Daily 10's progress, or its result.
-    function take(html) {
+    function take(html, op) {
         var box = document.createElement('div');
         box.innerHTML = html;
         box.querySelectorAll('.card').forEach(function (card) { deck.appendChild(card); });
@@ -818,15 +926,15 @@
         var now = box.querySelector('.progress-now');
         var finished = box.querySelector('[data-finished]');
         if (message && !message.closest('.card')) result.innerHTML = message.innerHTML;
-        if (window.eupoiiaScore) window.eupoiiaScore.read(box);  // what the vote did to the score
+        if (window.eupoiiaScore) window.eupoiiaScore.read(box, op);  // what the vote did to the score
         if (now) { mode = 'daily'; day = now.dataset.day; seed = now.dataset.seed || seed; showProgress(Number(now.dataset.done)); }
         if (finished) { mode = 'daily'; day = finished.dataset.day; seed = finished.dataset.seed || seed; showResult(finished); return; }
         if (!top()) {
             if (slow) deck.innerHTML = slow.outerHTML;
-            else if (staticClient) { result.innerHTML = ''; var empty = document.createElement('p'); empty.className = 'note'; empty.textContent = message ? message.textContent : 'Saving your Daily 10 result…'; deck.replaceChildren(empty); }
+            else if (staticClient) { result.innerHTML = ''; var empty = document.createElement('p'); empty.className = 'note'; empty.textContent = message ? message.textContent : 'Saving your Daily 10 result…'; replaceDeck('', true); deck.appendChild(empty); }
             else deck.innerHTML = offline();
         }
-        keepDeck();
+        keepDeck(); prefetchScores();
     }
 
     function dropBallot(card, side) {  // the ballot on that side's button drops into its box
@@ -844,6 +952,10 @@
         if (!card || !card.querySelector('[data-choice]') || card !== top() || busy || !modal.hidden || deck.hasAttribute('data-pending')) return false;
         if (!fromRelease) clearGlow();  // keyboard/buttons reset feedback; a released swipe keeps its fade
         busy = true;
+        var op = crypto.randomUUID().replace(/-/g, ''), cached = scorePreviews.get(card);
+        var daily = staticClient && staticClient.state();
+        var finalDailyChoice = card.dataset.kind === 'daily' && choice !== 'skip' && daily && daily.done === 9;
+        card.dataset.scoreOp = op;
         var body = new URLSearchParams({ matchup: card.dataset.token });
         if (choice !== 'skip') body.set('choice', choice === 'tie' ? 'tie' : card.querySelector('.half-' + choice).dataset.qid);
         dropBallot(card, choice);
@@ -851,14 +963,21 @@
         // comes up from below into its place (CSS: .card.leaving + .card). Reduced motion swaps in place.
         window.scrollTo({ top: 0, left: 0, behavior: 'instant' });  // back to the top: the next card starts under the header
         card.classList.add('leaving', 'leave-' + choice);
+        if (choice !== 'skip' && !finalDailyChoice && window.eupoiiaScore)
+            queueMicrotask(function () {
+                if (cached && cached[choice] && cached[choice].score) window.eupoiiaScore.preview(cached[choice], op);
+                else window.eupoiiaScore.pending(op);
+            });
         showPictures(top());
         card.style.transform = '';
         setTimeout(function () { cardSizes.unobserve(card); card.remove(); }, reduced ? 0 : 360);
         keepDeck();
         if (staticClient) {
-            Promise.all([staticClient.choose(choice, card), new Promise(function (resolve) { setTimeout(resolve, reduced ? 0 : 360); })])
-                .then(function () { if (mode === 'pair') mode = day ? 'daily' : 'infinite'; return load(); })
-                .catch(function () { staticNotice("This vote couldn't be kept. Please try again."); })
+            if (finalDailyChoice) showDailyPreview(card, choice, cached, op);
+            var chosen = staticClient.choose(choice, card, op);
+            var ready = finalDailyChoice ? chosen : Promise.all([chosen, new Promise(function (resolve) { setTimeout(resolve, reduced ? 0 : 360); })]);
+            ready.then(function () { if (mode === 'pair') mode = day ? 'daily' : 'infinite'; return finalDailyChoice ? afterDailyPaint(function () { return load(undefined, true); }) : load(); })
+                .catch(function () { withdrawDailyPreview(op); if (window.eupoiiaScore) window.eupoiiaScore.failed(op); staticNotice("This vote couldn't be kept. Please try again."); })
                 .finally(function () { busy = false; });
             return true;
         }
@@ -867,22 +986,23 @@
             .then(function (response) {
                 // Refused (an expired or used ticket): ask for the deck again with that ticket first, so an
                 // expired one comes back as a fresh ticket for the same pair and a used one is dropped.
+                if (!response.ok && window.eupoiiaScore) window.eupoiiaScore.failed(op);
                 if (response.status === 400) return response.text().then(function (html) { take(html); return load(token); });
                 if (!response.ok && response.status !== 429) throw new Error(response.status);
                 return response.text().then(function (html) {
                     busy = false;  // before the next card shows, so a quick tap on it counts
-                    take(html);
+                    take(html, op);
                     if (choice !== 'skip' && response.ok) learnFunnyName();
                     if (mode === 'pair') { mode = 'infinite'; return load(); }  // a shared card, then infinite mode
                 });
             })
-            .catch(function () { result.innerHTML = offline(); return load(token); })  // refill rather than let the deck run dry
+            .catch(function () { if (window.eupoiiaScore) window.eupoiiaScore.failed(op); result.innerHTML = offline(); return load(token); })  // refill rather than let the deck run dry
             .then(function () { busy = false; });
         return true;
     }
 
     var staticLoad = 0;
-    function load(first) {
+    function load(first, keepLeaving) {
         picked = true;
         if (staticClient) {
             var request = ++staticLoad;
@@ -903,7 +1023,7 @@
                         history.replaceState(null,'',home+'daily-10/?'+query+location.hash);
                     }
                 }
-                deck.innerHTML = ''; take(html); shown(); hint();
+                replaceDeck('', keepLeaving); take(html); shown(); hint();
             }).catch(function () {  // say which thing failed: a link to a pair that doesn't exist, a day that is gone, or no connection
                 if (request !== staticLoad) return;
                 if (top() && !deck.hasAttribute('data-pending')) return;
@@ -1157,6 +1277,7 @@
     });
 
     function closeResult() {
+        dailyPrediction = null;
         modal.hidden = true;
         if (sharedActive) {
             sharedActive = false; sharedOwner = '';

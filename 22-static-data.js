@@ -4,7 +4,11 @@
     function stored(key, fallback) { try { return JSON.parse(localStorage.getItem(key)) || fallback; } catch (e) { return fallback; } }
     function keep(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch (e) { return false; } }
     function key(a, b) { return [a, b].sort().join('-'); }
-    function nyDay() { return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); }
+    function nyDay() {
+        var parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+        var date = {}; parts.forEach(function (part) { date[part.type] = part.value; });
+        return date.year + '-' + date.month + '-' + date.day;
+    }
     function escape(value) { var e = document.createElement('span'); e.textContent = value == null ? '' : String(value); return e.innerHTML; }
     function read(url, patience) {
         var controller = new AbortController(), timer = setTimeout(function () { controller.abort(); }, patience || 1200);
@@ -115,6 +119,7 @@
             if (item.owner) body.set('owner', item.owner);
             options.send('/votes', { method: 'POST', body: body }).then(function (response) {
                 if (response.status === 503) {
+                    if (options.previewFailed) options.previewFailed(item);
                     options.notice('Your vote is waiting for the server. It will save automatically.', 'drain');
                     later(1000); return;
                 }
@@ -126,7 +131,7 @@
                             options.saved(answer, item);
                         } else options.refresh();
                     } else if (answer.reason === 'auth_required' || answer.reason === 'account_changed') {
-                        paused = true; options.notice('Sign in again to save your waiting votes.');
+                        paused = true; if (options.previewFailed) options.previewFailed(item); options.notice('Sign in again to save your waiting votes.');
                     } else if (answer.status === 'refused') {
                         remove(item.op);
                         if (version === identityVersion && (!item.owner || owner && item.owner === owner.handle)) {
@@ -134,10 +139,11 @@
                             options.refused(answer, item);
                         } else options.refresh();
                     } else {
+                        if (options.previewFailed) options.previewFailed(item);
                         attempts++; later(Math.min(60000, 1000 * Math.pow(2, Math.min(attempts, 6))) + Math.random() * 300);
                     }
                 });
-            }).catch(function () { attempts++; later(Math.min(60000, 1000 * Math.pow(2, Math.min(attempts, 6))) + Math.random() * 300); })
+            }).catch(function () { if (options.previewFailed) options.previewFailed(item); attempts++; later(Math.min(60000, 1000 * Math.pow(2, Math.min(attempts, 6))) + Math.random() * 300); })
                 .finally(function () { flushing = false; if (!timer && !paused && queue().length) later(25); });
             }).catch(function () { flushing = false; later(2000); });
         }
@@ -160,7 +166,7 @@
             if (token !== options.token()) return false;
             currentCredential = stamp;
             var previous = owner && owner.handle, changed = previous !== (me.player && me.player.handle);
-            owner = me.player || null; if (changed) identityVersion++;
+            owner = me.player || null; if (changed) { identityVersion++; if (options.identityChanged) options.identityChanged(); }
             keep('eupoiia-public-account-v1', { player: owner, credential: stamp }); paused = false;
             if (changed) { seen = new Set(stored(seenKey(), [])); restorePool(); poolLoaded = false; serverDaily = null; dailyState = null; playerBoards = null; }
             meContext = me; playerBoards = me.player_boards || playerBoards;
@@ -370,7 +376,7 @@
                 return randomCards();
             });
         }
-        function choose(choice, card) {
+        function choose(choice, card, previewOp) {
             var a = card.dataset.a || card.querySelector('.half-a').dataset.qid, b = card.dataset.b || card.querySelector('.half-b').dataset.qid;
             if (choice === 'skip') {
                 if (card.dataset.kind === 'daily' && dailyData) {
@@ -382,7 +388,7 @@
             }
             var token = options.token(), choiceOwner = owner && owner.handle, choiceScope = scope();
             return credential(token).then(function (fingerprint) {
-            var items = queue(), item = { op: crypto.randomUUID().replace(/-/g, ''), session: options.tab, owner: choiceOwner || null, credential: fingerprint,
+            var items = queue(), item = { op: previewOp || crypto.randomUUID().replace(/-/g, ''), session: options.tab, owner: choiceOwner || null, credential: fingerprint,
                 form: { kind: card.dataset.kind || 'pool', a: a, b: b, choice: choice, proof: card.dataset.proof || '' }, created: Date.now() };
             card.dataset.scoreOp = item.op;  // the feedback belongs to this exact gesture, even when timestamps coincide
             if (item.form.kind === 'daily') {
