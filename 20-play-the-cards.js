@@ -911,7 +911,7 @@
         if (!rank) {
             var template = document.getElementById('daily-result-template');
             rank = template && template.content.querySelector('.rank').cloneNode(true);
-            if (rank) finished.insertBefore(rank,finished.querySelector('.actions'));
+            if (rank) finished.insertBefore(rank,finished.querySelector('.description'));
         }
         if (rank) { rank.textContent = '\u00a0'; rank.setAttribute('aria-hidden','true'); }
         finished.dataset.dailyPreview = op;

@@ -45,7 +45,7 @@
         rows.forEach(function (row) {
             if (row.tie || row.gap_before === 0) return;
             var gap = Math.abs(row.gap_before), kind = row.gap_before < 0 ? 'contrarian' : 'mainstream';
-            if (!(kind in gaps) || gap > gaps[kind] + 1e-9) { gaps[kind] = gap; highlights[kind] = {pick:row.pick,other:row.other,gap:roundedGap(gap)}; }
+            if (!(kind in gaps) || gap > gaps[kind] + 1e-9) { gaps[kind] = gap; highlights[kind] = {pick:row.pick,other:row.other,gap:roundedGap(gap),rating_gap:gap}; }
         });
         return Object.assign({foresight:value,n:n},highlights);
     }
@@ -61,6 +61,10 @@
         ['contrarian','mainstream'].forEach(function (kind,index) {
             var value = data[kind];
             if (!value) { if (blocks[index]) blocks[index].remove(); return; }
+            var signedGap = (Number.isFinite(value.rating_gap) ? value.rating_gap : value.gap) * (kind === 'contrarian' ? -1 : 1);
+            values[kind+'_preferred'] = signedGap >= 0 ? value.pick : value.other;
+            values[kind+'_less_preferred'] = signedGap >= 0 ? value.other : value.pick;
+            values[kind+'_percent'] = String(Math.round(100 / (1 + Math.pow(10, -Math.abs(signedGap) / 400))));
             ['pick','other','gap'].forEach(function (field) { values[kind+'_'+field] = String(value[field]); });
         });
         var walker = document.createTreeWalker(card,NodeFilter.SHOW_TEXT), text;
