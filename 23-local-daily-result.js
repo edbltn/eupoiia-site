@@ -74,7 +74,8 @@
             var signedGap = (Number.isFinite(value.rating_gap) ? value.rating_gap : value.gap) * (kind === 'contrarian' ? -1 : 1);
             values[kind+'_preferred'] = signedGap >= 0 ? value.pick : value.other;
             values[kind+'_less_preferred'] = signedGap >= 0 ? value.other : value.pick;
-            values[kind+'_percent'] = String(Math.round(100 / (1 + Math.pow(10, -Math.abs(signedGap) / 400))));
+            var percent = Math.round(100 / (1 + Math.pow(10, -Math.abs(signedGap) / 400)));
+            values[kind+'_percent'] = percent >= 100 ? 'over 99' : String(percent);
             ['pick','other','gap'].forEach(function (field) { values[kind+'_'+field] = String(value[field]); });
         });
         var walker = document.createTreeWalker(card,NodeFilter.SHOW_TEXT), text;
