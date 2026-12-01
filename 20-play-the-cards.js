@@ -69,7 +69,7 @@
             if (sessionToken()) who['X-Auth'] = sessionToken();
             options.headers = Object.assign(who, options.headers);
         }
-        var deadline = Date.now() + 20000;
+        var deadline = Date.now() + 20000, requestToken = sessionToken();
         function attempt() {
             var controller = new AbortController();
             var timer = setTimeout(function () { controller.abort(); }, Math.min(10000, Math.max(1, deadline - Date.now())));
@@ -77,7 +77,15 @@
                 .finally(function () { clearTimeout(timer); })
                 .then(function (response) {
                     if (response.status !== 503) return response;
-                    if (path === '/votes' && window.eupoiiaScore) window.eupoiiaScore.failed(new URLSearchParams(options.body || '').get('op'));
+                    if (path === '/votes') {
+                        var waitingForm = new URLSearchParams(options.body || '');
+                        if (requestToken === sessionToken() && waitingForm.get('kind') === 'daily') {
+                            dailyWaitingDay = waitingForm.get('day');
+                            if (dailyPrediction && dailyPrediction.card.dataset.day === dailyWaitingDay)
+                                staticNotice('Your vote is waiting for the server. It will save automatically.','drain');
+                        }
+                        if (window.eupoiiaScore) window.eupoiiaScore.failed(waitingForm.get('op'));
+                    }
                     var wait = Math.max(250, (Number(response.headers.get('Retry-After')) || 1) * 1000);
                     if (Date.now() + wait >= deadline) return response;
                     return new Promise(function (resolve) { setTimeout(resolve, wait); }).then(attempt);
@@ -671,10 +679,18 @@
                 if (item && item.op === dailyResultOp) afterDailyPaint(confirmed);
                 else confirmed();
             },
-            identityChanged:function () { if (dailyPrediction) { withdrawDailyPreview(dailyPrediction.op); dailyPrediction = null; } scorePreviews = new WeakMap(); previewGeneration++; if (window.eupoiiaScore) window.eupoiiaScore.clear(); prefetchScores(); },
-            previewFailed:function (item) { withdrawDailyPreview(item && item.op); if (window.eupoiiaScore) window.eupoiiaScore.failed(item && item.op); },
+            identityChanged:function () { dailyWaitingDay = ''; if (dailyPrediction) { withdrawDailyPreview(dailyPrediction.op,true); } scorePreviews = new WeakMap(); previewGeneration++; if (window.eupoiiaScore) window.eupoiiaScore.clear(); prefetchScores(); },
+            previewFailed:function (item, reason) {
+                if (reason && reason.retry) {
+                    if (reason.current !== false && item && item.form && item.form.kind === 'daily') {
+                        dailyWaitingDay = item.form.day;
+                        if (dailyPrediction && dailyWaitingDay === dailyPrediction.card.dataset.day) staticNotice('Your vote is waiting for the server. It will save automatically.','drain');
+                    }
+                } else withdrawDailyPreview(item && item.op);
+                if (window.eupoiiaScore) window.eupoiiaScore.failed(item && item.op);
+            },
             refused:function (answer, item) {
-                withdrawDailyPreview(item && item.op);
+                withdrawDailyPreview(item && item.op,true);
                 if (window.eupoiiaScore) window.eupoiiaScore.failed(item && item.op);
                 if (answer.reason === 'seed_conflict' && deck) {
                     result.textContent = "You already started this day's Daily 10. Your original set is kept.";
@@ -684,6 +700,11 @@
             }});
     }
     function staticNotice(message, kind) {
+        if (kind === 'drain' && dailyPrediction) {
+            var waiting = dailyPrediction.card.querySelector('[data-daily-waiting]');
+            if (!waiting) { waiting = document.createElement('p'); waiting.className = 'note'; waiting.dataset.dailyWaiting = ''; waiting.setAttribute('role','status'); dailyPrediction.card.appendChild(waiting); }
+            waiting.textContent = message; return;
+        }
         var note = accountPanel.querySelector('.vote-error');
         if (!note) { note = document.createElement('p'); note.className = 'note vote-error'; note.setAttribute('role','status'); accountPanel.append(note); }
         note.toggleAttribute('data-drain-wait', kind === 'drain');
@@ -763,7 +784,7 @@
     function cards() { return Array.prototype.slice.call(deck.querySelectorAll('.card:not(.leaving)')); }
     function top() { return cards()[0] || null; }
     var scorePreviews = new WeakMap(), previewGeneration = 0, previewBusy = false, previewPending = false;
-    var dailyPrediction = null, dailyResultOp = '';
+    var dailyPrediction = null, dailyResultOp = '', dailyWaitingDay = '';
     function prefetchScores() {
         if (!deck || !window.eupoiiaScore) return;
         var generation = ++previewGeneration;
@@ -861,24 +882,52 @@
         var outcome = cached && cached[choice], html = outcome && outcome.daily && outcome.daily.result_html;
         var finished = outcome && outcome.dailyCard && outcome.dailyCard.cloneNode(true);
         if (!finished && html) { var box = document.createElement('div'); box.innerHTML = html; finished = box.querySelector('[data-finished]'); }
+        if (finished && !finished.querySelector('.score .number')) finished = null;
+        if (!finished && staticClient && staticClient.localDaily) {
+            var state = staticClient.state();
+            finished = staticClient.localDaily(card.dataset.day,state && state.seed || card.dataset.seed,outcome && outcome.score && outcome.score.day);
+        }
         if (!finished) {
             finished = document.createElement('div'); finished.className = 'result-card';
             finished.innerHTML = '<p class="score"><span class="number">—</span> <span class="title"></span></p><p class="description">Calculating score…</p><p class="actions"><button type="button" class="btn" data-go-random>Go to Random mode</button></p>';
             var current = staticClient && staticClient.state();
             finished.dataset.finished = ''; finished.dataset.day = card.dataset.day; finished.dataset.seed = current && current.seed || card.dataset.seed;
         }
+        presentDailyPreview(finished,op);
+    }
+    function presentDailyPreview(finished,op) {
         dailyResultOp = op;
+        var identity = finished.querySelector('[data-score-identity]');
+        if (!currentPlayer) {
+            if (identity && funnyName()) { identity.dataset.funnyName = ''; identity.querySelector('strong').textContent = funnyName(); }
+            else if (identity && !identity.textContent.trim()) identity.remove();
+            var share = finished.querySelector('[data-share-result]'); if (share) share.remove();
+        }
+        var invite = finished.querySelector('[data-auth-actions]'); if (invite && (currentPlayer || !signInProviders.length)) invite.remove();
+        var number = finished.querySelector('.number');
+        if (number && /^\d+$/.test(number.textContent.trim())) finished.dataset.localResult = op;
+        finished.querySelectorAll('[data-play-again], [data-go-random], [data-share-result]').forEach(function (action) { action.disabled = true; });
+        var rank = finished.querySelector('.rank');
+        if (!rank) {
+            var template = document.getElementById('daily-result-template');
+            rank = template && template.content.querySelector('.rank').cloneNode(true);
+            if (rank) finished.insertBefore(rank,finished.querySelector('.actions'));
+        }
+        if (rank) { rank.textContent = '\u00a0'; rank.setAttribute('aria-hidden','true'); }
         finished.dataset.dailyPreview = op;
         showResult(finished);
         dailyPrediction = {op:op, card:finished};
+        if (dailyWaitingDay === finished.dataset.day) staticNotice('Your vote is waiting for the server. It will save automatically.','drain');
     }
-    function withdrawDailyPreview(op) {
+    function withdrawDailyPreview(op, close) {
         if (!dailyPrediction || dailyPrediction.op !== op) return;
         var card = dailyPrediction.card;
         card.querySelector('.number').textContent = '—';
         card.querySelector('.title').textContent = '';
         card.querySelector('.description').textContent = 'Calculating score…';
-        card.querySelectorAll('.score-factoids, .rank, [data-play-again], [data-share-result]').forEach(function (node) { node.remove(); });
+        card.removeAttribute('data-local-result');
+        card.querySelectorAll('.score-factoids, .rank, .score-identity, [data-play-again], [data-share-result]').forEach(function (node) { node.remove(); });
+        if (close) { modal.hidden = true; dailyPrediction = null; }
     }
     function showResult(card) {
         result.innerHTML = '';
@@ -888,17 +937,18 @@
             if (!top()) replaceDeck('<p class="note">Done for this day.</p>', true);
             return;
         }
+        modal.style.zIndex = '22';  // the result covers its departing ballot; ordinary deck CSS stays unchanged
         showScoreIdentity(card);
         // Play again needs another of the day's published sets: none on a page without the static data, or once all are played.
-        var again = card.querySelector('[data-play-again]'); if (again && !(staticClient && staticClient.more())) again.remove();
+        var again = card.querySelector('[data-play-again]'); if (again && !card.hasAttribute('data-daily-preview') && !(staticClient && staticClient.more())) again.remove();
         if (dailyPrediction && !card.hasAttribute('data-daily-preview') &&
             dailyPrediction.card.dataset.day === card.dataset.day && dailyPrediction.card.dataset.seed === card.dataset.seed) {
             var current = dailyPrediction.card, focused = document.activeElement;
             var action = focused && ['data-play-again','data-go-random','data-share-result'].find(function (name) { return focused.hasAttribute(name); });
             current.replaceChildren.apply(current, Array.from(card.childNodes));
             Array.from(card.attributes).forEach(function (attr) { current.setAttribute(attr.name,attr.value); });
-            current.removeAttribute('data-daily-preview');
-            dailyPrediction = null;
+            current.removeAttribute('data-daily-preview'); current.removeAttribute('data-local-result');
+            dailyPrediction = null; dailyWaitingDay = '';
             if (action && current.querySelector('[' + action + ']')) current.querySelector('[' + action + ']').focus({preventScroll:true});
             authViews(); showProgress(10);
             if (!top()) replaceDeck('<p class="note">Done for this day.</p>', true);
@@ -930,6 +980,13 @@
         if (now) { mode = 'daily'; day = now.dataset.day; seed = now.dataset.seed || seed; showProgress(Number(now.dataset.done)); }
         if (finished) { mode = 'daily'; day = finished.dataset.day; seed = finished.dataset.seed || seed; showResult(finished); return; }
         if (!top()) {
+            var waiting = staticClient && mode === 'daily' && staticClient.pendingDaily && staticClient.pendingDaily(day);
+            if (!dailyPrediction && waiting) { presentDailyPreview(waiting.card,waiting.op); return; }
+            if (dailyPrediction && dailyPrediction.card.dataset.day === day) {
+                if (dailyPrediction.card.hasAttribute('data-local-result')) { result.textContent = ''; replaceDeck('<p class="note">Done for this day.</p>',true); }
+                else replaceDeck('',true);  // without a number, retain the single honest Saving message
+                return;
+            }
             if (slow) deck.innerHTML = slow.outerHTML;
             else if (staticClient) { result.innerHTML = ''; var empty = document.createElement('p'); empty.className = 'note'; empty.textContent = message ? message.textContent : 'Saving your Daily 10 result…'; replaceDeck('', true); deck.appendChild(empty); }
             else deck.innerHTML = offline();
@@ -955,6 +1012,7 @@
         var op = crypto.randomUUID().replace(/-/g, ''), cached = scorePreviews.get(card);
         var daily = staticClient && staticClient.state();
         var finalDailyChoice = card.dataset.kind === 'daily' && choice !== 'skip' && daily && daily.done === 9;
+        if (choice !== 'skip' && card.dataset.kind === 'daily' && staticClient && staticClient.rememberDaily) staticClient.rememberDaily(card,op,cached && cached[choice]);
         card.dataset.scoreOp = op;
         var body = new URLSearchParams({ matchup: card.dataset.token });
         if (choice !== 'skip') body.set('choice', choice === 'tie' ? 'tie' : card.querySelector('.half-' + choice).dataset.qid);

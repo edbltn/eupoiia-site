@@ -22,6 +22,30 @@
         var startDraw = Math.random();  // one shard per visit, independent of other visitors
         var seen = new Set(), paused = false, flushing = false, timer = null, meContext = {}, playerBoards = null;
         var QUEUE = 'eupoiia-vote-queue-v1', attempts = 0, boardUpdate = null;
+        var ledger = window.eupoiiaDailyResult;
+        function ledgerKey(day, originalScope) { return 'eupoiia-daily-' + day + '-' + (originalScope || scope()) + '-ledger'; }
+        function rememberDaily(card, op, answer) {
+            if (!ledger || card.dataset.kind !== 'daily') return;
+            ledger.record(ledgerKey(card.dataset.day), {a:card.dataset.a,b:card.dataset.b,op:op,created:Date.now(),seed:card.dataset.seed,position:Number(card.dataset.position)},answer,false);
+        }
+        function localDaily(day, seed, dayScore) {
+            if (!ledger) return null;
+            var state = dayState(), expected = Math.max(10,state && state.voted ? state.voted.length : 0);
+            return ledger.render(ledger.summary(ledgerKey(day),expected,dayScore),day,seed);
+        }
+        function pendingDaily(day) {
+            var items = queue().filter(function (item) { return pendingHere(item) && item.form.kind === 'daily' && item.form.day === day; });
+            var item = items[items.length-1], state = dayState();
+            if (!item || !state || state.done < 10) return null;
+            var card = localDaily(day,state.seed); return card ? {card:card,op:item.op} : null;
+        }
+        function updateLedger(item, answer) {
+            if (!ledger || item.form.kind !== 'daily') return;
+            var key = ledgerKey(item.form.day,item.ledgerScope || item.owner || item.session);
+            if (answer.status === 'saved' && answer.score && answer.vote)
+                ledger.record(key,Object.assign({},item.form,{op:item.op,created:item.created}),answer,true);
+            else if (answer.status === 'refused') ledger.reject(key,item.op);
+        }
         var pendingMemory = stored(QUEUE, []), memoryOnly = false, currentCredential = '';
         function credential(token) {
             if (!token) return Promise.resolve('');
@@ -119,13 +143,13 @@
             if (item.owner) body.set('owner', item.owner);
             options.send('/votes', { method: 'POST', body: body }).then(function (response) {
                 if (response.status === 503) {
-                    if (options.previewFailed) options.previewFailed(item);
-                    options.notice('Your vote is waiting for the server. It will save automatically.', 'drain');
+                    if (options.previewFailed) options.previewFailed(item,{retry:true,current:version === identityVersion && pendingHere(item)});
+                    if (version === identityVersion && pendingHere(item)) options.notice('Your vote is waiting for the server. It will save automatically.', 'drain');
                     later(1000); return;
                 }
                 return response.json().then(function (answer) {
                     if (answer.status === 'saved' || (answer.status === 'refused' && answer.reason === 'already_voted')) {
-                        remove(item.op); attempts = 0;
+                        if (item.form.kind === 'daily') updateLedger(item,answer); remove(item.op); attempts = 0;
                         if (version === identityVersion && (!item.owner || (owner && item.owner === owner.handle))) {
                             if (answer.daily) setDaily(answer.daily);
                             options.saved(answer, item);
@@ -133,17 +157,17 @@
                     } else if (answer.reason === 'auth_required' || answer.reason === 'account_changed') {
                         paused = true; if (options.previewFailed) options.previewFailed(item); options.notice('Sign in again to save your waiting votes.');
                     } else if (answer.status === 'refused') {
-                        remove(item.op);
+                        if (item.form.kind === 'daily') updateLedger(item,answer); remove(item.op);
                         if (version === identityVersion && (!item.owner || owner && item.owner === owner.handle)) {
                             if (answer.daily) setDaily(answer.daily);
                             options.refused(answer, item);
                         } else options.refresh();
                     } else {
-                        if (options.previewFailed) options.previewFailed(item);
+                        if (options.previewFailed) options.previewFailed(item,{retry:true,current:version === identityVersion && pendingHere(item)});
                         attempts++; later(Math.min(60000, 1000 * Math.pow(2, Math.min(attempts, 6))) + Math.random() * 300);
                     }
                 });
-            }).catch(function () { if (options.previewFailed) options.previewFailed(item); attempts++; later(Math.min(60000, 1000 * Math.pow(2, Math.min(attempts, 6))) + Math.random() * 300); })
+            }).catch(function () { if (options.previewFailed) options.previewFailed(item,{retry:true,current:version === identityVersion && pendingHere(item)}); attempts++; later(Math.min(60000, 1000 * Math.pow(2, Math.min(attempts, 6))) + Math.random() * 300); })
                 .finally(function () { flushing = false; if (!timer && !paused && queue().length) later(25); });
             }).catch(function () { flushing = false; later(2000); });
         }
@@ -392,6 +416,7 @@
                 form: { kind: card.dataset.kind || 'pool', a: a, b: b, choice: choice, proof: card.dataset.proof || '' }, created: Date.now() };
             card.dataset.scoreOp = item.op;  // the feedback belongs to this exact gesture, even when timestamps coincide
             if (item.form.kind === 'daily') {
+                item.ledgerScope = choiceScope;
                 Object.assign(item.form, { day: card.dataset.day, seed: card.dataset.seed, position: card.dataset.position });
                 var localKey = 'eupoiia-daily-' + item.form.day + '-' + choiceScope;
                 var local = stored(localKey, { day: item.form.day, seed: item.form.seed, voted: [], done: 0 });
@@ -509,7 +534,7 @@
         window.addEventListener('online', function () { paused = false; timer = null; flush(); });
         window.addEventListener('storage', function (event) { if (event.key === QUEUE) flush(); });
         return { ready: ready, data: data, load: load, choose: choose, identity: identity, shared: shared, board: board, contender: contender,
-            state: dayState, again: again, more: function () { return !!nextSet(); }, fillPool: fillPool, flush: flush };
+            state: dayState, rememberDaily:rememberDaily, localDaily:localDaily, pendingDaily:pendingDaily, again: again, more: function () { return !!nextSet(); }, fillPool: fillPool, flush: flush };
     }
     window.eupoiiaStatic = { create: create, today: nyDay };
 })();
