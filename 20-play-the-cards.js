@@ -702,8 +702,7 @@
                 withdrawDailyPreview(item && item.op,true);
                 if (window.eupoiiaScore) window.eupoiiaScore.failed(item && item.op);
                 if (answer.reason === 'seed_conflict' && deck) {
-                    result.textContent = "You already started this day's Daily 10. Your original set is kept.";
-                    sharedNotice("You already started this day's Daily 10. Continue with your original set.", 'Continue your Daily 10');
+                    startedNotice(item && item.form && item.form.day);
                     load();
                 } else staticNotice(answer.message || "This vote couldn't be saved. Please try another card.");
             }});
@@ -848,12 +847,24 @@
         progress.querySelector('.progress-label').textContent = done + ' / 10 done';
     }
 
-    function sharedNotice(message, label) {
+    // A sentence that names a Daily 10 day: {wording|text on any other day}. 27-say-today.js says "today" on the reader's
+    // own date, and keeps doing so past midnight. A page that loaded without it keeps the other-day text.
+    function sayDay(node, sentence, when) {
+        if (window.eupoiiaDay) window.eupoiiaDay.write(node, sentence, when);
+        else node.textContent = sentence.replace(/\{[a-z-]+(?:\|([^{}]*))?\}/g, function (place, otherwise) { return otherwise || ''; });
+        return node;
+    }
+    function doneNote(when) { var note = document.createElement('p'); note.className = 'note'; return sayDay(note, 'Done for {mid|this day}.', when || day).outerHTML; }
+    function startedNotice(when) {
+        sayDay(result, "You already started {title-mid|this day's Daily 10}. Your original set is kept.", when || day);
+        sharedNotice("You already started {title-mid|this day's Daily 10}. Continue with your original set.", 'Continue your Daily 10', when);
+    }
+    function sharedNotice(message, label, when) {
         var card = modal.querySelector('[data-shared-result]');
         if (!card) return;
         var note = card.querySelector('.shared-notice');
         if (!note) { note = document.createElement('p'); note.className = 'note shared-notice'; card.insertBefore(note, card.querySelector('.actions')); }
-        note.textContent = message;
+        sayDay(note, message, when || day);
         var play = card.querySelector('[data-play-shared]'); if (play && label) play.textContent = label;
     }
     // A shared score never becomes the recipient's completion or changes their progress to ten.
@@ -988,8 +999,8 @@
             deferredOwnResult = card; showProgress(10);
             var ownNumber = card.querySelector('.score .number'), ownScore = ownNumber ? ownNumber.textContent.trim() : '';
             if (challengeId) sharedNotice('You already played this one' + (/^\d+$/.test(ownScore) ? ' and scored ' + ownScore : '') + '.', 'See your result');
-            else sharedNotice("You already finished this day's Daily 10. Continue to see your saved result.", 'See your Daily 10');
-            if (!top()) replaceDeck('<p class="note">Done for this day.</p>', true);
+            else sharedNotice("You already finished {title-mid|this day's Daily 10}. Continue to see your saved result.", 'See your Daily 10', card.dataset.day);
+            if (!top()) replaceDeck(doneNote(card.dataset.day), true);
             return;
         }
         modal.style.zIndex = '22';  // the result covers its departing ballot; ordinary deck CSS stays unchanged
@@ -1007,7 +1018,7 @@
             dailyPrediction = null; dailyWaitingDay = '';
             if (action && current.querySelector('[' + action + ']')) current.querySelector('[' + action + ']').focus({preventScroll:true});
             authViews(); showProgress(10);
-            if (!top()) replaceDeck('<p class="note">Done for this day.</p>', true);
+            if (!top()) replaceDeck(doneNote(card.dataset.day), true);
             return;
         }
         modal.querySelector('.modal-body').innerHTML = '';
@@ -1017,7 +1028,7 @@
         else modal.querySelector('.modal-box').focus({ preventScroll: true });
         authViews();
         showProgress(10);
-        if (!top()) replaceDeck('<p class="note">Done for this day.</p>', true);
+        if (!top()) replaceDeck(doneNote(card.dataset.day), true);
     }
 
     // Add the cards in a fragment to the back of the deck, and show what it says was counted or refused, the
@@ -1039,7 +1050,7 @@
             var waiting = staticClient && mode === 'daily' && staticClient.pendingDaily && staticClient.pendingDaily(day);
             if (!dailyPrediction && waiting) { presentDailyPreview(waiting.card,waiting.op); return; }
             if (dailyPrediction && dailyPrediction.card.dataset.day === day) {
-                if (dailyPrediction.card.hasAttribute('data-local-result')) { result.textContent = ''; replaceDeck('<p class="note">Done for this day.</p>',true); }
+                if (dailyPrediction.card.hasAttribute('data-local-result')) { result.textContent = ''; replaceDeck(doneNote(),true); }
                 else replaceDeck('',true);  // without a number, retain the single honest Saving message
                 return;
             }
@@ -1128,8 +1139,7 @@
                     day = current.day; seed = current.seed;
                     if (changedSeed) {
                         if (mode === 'pair') mode = 'daily';
-                        result.textContent = "You already started this day's Daily 10. Your original set is kept.";
-                        sharedNotice("You already started this day's Daily 10. Continue with your original set.",'Continue your Daily 10');
+                        startedNotice();
                     }
                     showProgress(current.done);
                     if (!sharedActive && mode === 'daily') {
@@ -1142,11 +1152,11 @@
                 if (request !== staticLoad) return;
                 if (top() && !deck.hasAttribute('data-pending')) return;
                 shown();
-                var note = document.createElement('p'); note.className = 'note';
-                note.textContent = navigator.onLine === false ? "You're offline, and this page has no saved cards. Reconnect and reload."
-                    : mode === 'pair' ? 'This link doesn’t lead to a matchup. Try Random or today’s Daily 10.'
-                    : day && day !== window.eupoiiaStatic.today() ? 'That day’s Daily 10 isn’t available. Try Random or today’s Daily 10.'
-                    : 'The Daily 10 didn’t load. Reload the page to try again.';
+                var note = document.createElement('p'), latest = window.eupoiiaStatic.today(); note.className = 'note';
+                if (navigator.onLine === false) note.textContent = "You're offline, and this page has no saved cards. Reconnect and reload.";
+                else if (mode === 'pair') sayDay(note, 'This link doesn’t lead to a matchup. Try Random or {title-mid|the latest Daily 10}.', latest);
+                else if (day && day !== latest) sayDay(note, '{title|That day’s Daily 10} isn’t available. Try Random or {title-mid|the latest Daily 10}.', [day, latest]);
+                else note.textContent = 'The Daily 10 didn’t load. Reload the page to try again.';
                 deck.replaceChildren(note);
             });
         }
@@ -1169,8 +1179,7 @@
                         query.delete('p'); query.delete('daily'); query.set('d', day); query.set('seed', seed);
                         history.replaceState(null, '', home + 'daily-10/?' + query + location.hash);
                     }
-                    result.textContent = "You already started this day's Daily 10. Your original set is kept.";
-                    sharedNotice("You already started this day's Daily 10. Continue with your original set.", 'Continue your Daily 10');
+                    startedNotice();
                     return load();
                 }
                 deck.innerHTML = ''; take(html); shown(); hint();
