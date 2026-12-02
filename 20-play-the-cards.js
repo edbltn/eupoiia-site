@@ -217,11 +217,11 @@
     // iOS Safari turns a tap on plain text into a click only when the element itself listens for one, so each
     // sign-in line gets a listener of its own; the page's click handler below does the work.
     function hearsTaps(line) { line.onclick = line.onclick || function () {}; }
-    function inviteLine(where) {  // "You're on the leaderboard as <funny name>. Sign in to pick a username."
+    function inviteLine(where) {  // Show the player name without promising a leaderboard row.
         where.replaceChildren();
         if (guest && guest.name) {
             var name = document.createElement('strong'); name.textContent = guest.name;
-            where.append("You're on the leaderboard as ", name, '. ');
+            where.append("Your player name is ", name, '. ');
         }
         if (where === guestLine) { where.append('Sign in to pick a username.'); return; }  // the buttons are just below
         var open = document.createElement('button'); open.type = 'button'; open.className = 'text-link';
