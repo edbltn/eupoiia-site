@@ -490,30 +490,47 @@
             mount.innerHTML = html + (players ? '<p class="note">Players appear after 4 votes.</p>' : '');
             mount.querySelectorAll('[data-static-page]').forEach(function (button) { button.addEventListener('click', function () { rowsTable(rows, players, mount, Number(button.dataset.staticPage), view, searching); }); });
         }
+        // Older bundles can contain player rows that predate the four-vote display cutoff.
+        function visiblePlayers(rows) { return rows.filter(function (row) { return Number(row.n) >= 4; }); }
+        function visiblePlayerHtml(html, view) {
+            var template = document.createElement('template'); template.innerHTML = html;
+            template.content.querySelectorAll('table.board tbody').forEach(function (body) {
+                body.querySelectorAll('tr').forEach(function (row) {
+                    var cells = row.querySelectorAll('td');
+                    if (cells.length >= 4 && Number(cells[2].textContent.trim()) < 4) row.remove();
+                });
+                if (!body.querySelector('tr')) {
+                    var row = document.createElement('tr'), cell = document.createElement('td');
+                    cell.colSpan = 4; cell.textContent = view === 'today' ? 'No players have 4 votes in the Daily 10 yet.' : 'No players have 4 votes yet.';
+                    row.appendChild(cell); body.appendChild(row);
+                }
+            });
+            return template.innerHTML;
+        }
         function board(container, players, view, math) {
             var alive = true, search, table = document.createElement('div'), control = document.createElement('div'), explanation = document.createElement('div'), note = document.createElement('p');
-            table.innerHTML = container.innerHTML; note.className = 'score-explainer note';
+            table.innerHTML = players ? visiblePlayerHtml(container.innerHTML, view) : container.innerHTML; note.className = 'score-explainer note';
             container.replaceChildren(control, table, note, explanation);
             var rows = [], drawnFrom = current;
             function fill() { return data('top').then(function (top) {
                 if (!alive) return;
                 var part = players ? top.players[view] : top.contenders[view];
                 if (!search) {
-                    table.innerHTML = part.html;
+                    table.innerHTML = players ? visiblePlayerHtml(part.html, view) : part.html;
                     table.querySelectorAll('.score-method,.pagination').forEach(function (e) { e.remove(); });
                 }
                 explanation.innerHTML = part.explanation_html;
                 math(explanation);
                 return data(players ? 'players_' + view : 'contenders').then(function (full) {
                     if (!alive) return;
-                    rows = players || view === 'all' ? full.rows : full.rows.filter(function (row) { return row.kind === view; });
+                    rows = players ? visiblePlayers(full.rows) : view === 'all' ? full.rows : full.rows.filter(function (row) { return row.kind === view; });
                     if (search) { if (boardUpdate) boardUpdate(); return; }
                     function render(filtered, state) { if (alive) rowsTable(filtered, players, table, state && state.page || 1, view, !!(state && state.query)); }
                     search = window.eupoiiaSearch(control, { rows: rows, render: render });
                     boardUpdate = function () {
                         if (!alive) return;
                         var fresh = players && playerBoards && playerBoards[view];
-                        if (fresh) rows = fresh;
+                        if (fresh) rows = visiblePlayers(fresh);
                         search.setRows(rows);
                         note.textContent = players && owner ? owner.name + "'s votes are recalculated using current Elo ratings. Their score can change as those ratings change." : '';
                     };
