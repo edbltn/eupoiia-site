@@ -112,19 +112,12 @@
         });
     }
 
-    // Sharing copies a public URL immediately, preserving the tap's clipboard permission.
+    // Sharing a card copies a public URL immediately, preserving the tap's clipboard permission.
     function publicShare(form) {
-        var target = new URL(form.kind === 'result' ? 'daily-10/' : 'pair/', publicHome);
-        if (form.kind === 'result') {
-            if (!form.p || !form.seed) throw new Error('Missing shared result');
-            target.searchParams.set('d', form.day);
-            target.searchParams.set('p', form.p);
-            target.searchParams.set('seed', form.seed);
-        } else {
-            target.searchParams.set('p', form.p);
-            if (form.daily) target.searchParams.set('daily', form.daily);
-            if (form.seed) target.searchParams.set('seed', form.seed);
-        }
+        var target = new URL('pair/', publicHome);
+        target.searchParams.set('p', form.p);
+        if (form.daily) target.searchParams.set('daily', form.daily);
+        if (form.seed) target.searchParams.set('seed', form.seed);
         return target.href;
     }
     function legacyCopy(url) {
@@ -160,6 +153,26 @@
                 .then(function () { copyNotice(where, 'Link copied'); })
                 .catch(function () { copyNotice(where, "Couldn't copy link. Try again."); });
         } catch (error) { copyNotice(where, "Couldn't copy link. Try again."); return Promise.resolve(); }
+    }
+
+    // A result is shared as a challenge link. The service makes it: a random id it resolves to the name and score.
+    function shareChallenge(form, where) {
+        var link = send('/share', { method: 'POST', body: new URLSearchParams({ kind: 'result', day: form.day }) })
+            .then(function (response) { if (!response.ok) throw new Error(response.status); return response.json(); })
+            .then(function (answer) { if (!answer.url) throw new Error('No link'); return answer.url; });
+        var copied;
+        clearTimeout(where.copyTimer); where.textContent = 'Copying link…';
+        try {
+            // The tap's clipboard permission outlasts the request only when the clipboard is handed the promise itself.
+            copied = window.ClipboardItem && navigator.clipboard && navigator.clipboard.write
+                ? navigator.clipboard.write([new ClipboardItem({ 'text/plain': link.then(function (url) { return new Blob([url], { type: 'text/plain' }); }) })])
+                : Promise.reject(new Error('Clipboard items unavailable'));
+        } catch (error) { copied = Promise.reject(error); }
+        return Promise.resolve(copied)
+            .catch(function () { return link.then(function (url) { return navigator.clipboard.writeText(url); }); })
+            .catch(function () { return link.then(legacyCopy); })
+            .then(function () { copyNotice(where, 'Link copied'); })
+            .catch(function () { copyNotice(where, "Couldn't copy link. Try again."); });
     }
 
     // Maths assets start only after a leaderboard has reached a painted frame.
@@ -756,6 +769,11 @@
     var KEEP = 'common-good-deck', HINTED = 'common-good-hinted';
     var sharedActive = false, deferredOwnResult = null, sharedFromAccount = false;
     var sharedOwner = mode === 'daily' ? query.get('p') : '';
+    // A challenge link (?c=<id>): the service says who challenged and their score; the visitor plays the same ten.
+    var challengeId = mode === 'daily' && /^[A-Za-z0-9_-]{16,64}$/.test(query.get('c') || '') ? query.get('c') : '';
+    var challenge = null;  // {name, score, day}: kept for this tab, so the result can show both scores after a reload
+    try { challenge = JSON.parse(sessionStorage.getItem('eupoiia-challenge')); } catch (error) {}
+    if (!challenge || typeof challenge.name !== 'string' || typeof challenge.score !== 'number') challenge = null;
     var busy = false;  // one vote at a time: a fast double gesture can't spend two tickets
     // The deck is picked once a page load. Until then a card written into the page is an empty frame
     // (.deck[data-pending]) and can't be voted on; shown() ends that.
@@ -848,6 +866,45 @@
         else modal.querySelector('.modal-box').focus({ preventScroll: true });
         authViews();
     }
+    function sharedPlaceholder(text) {
+        var card = document.createElement('div'); card.className = 'result-card'; card.dataset.sharedResult = '';
+        var note = document.createElement('p'); note.className = 'note'; note.textContent = text;
+        var play = document.createElement('button'); play.type = 'button'; play.className = 'btn'; play.dataset.playShared = ''; play.textContent = 'Play';
+        card.append(note, play);
+        return card;
+    }
+    function startChallenge() {
+        sharedActive = true; showShared(sharedPlaceholder('Loading this challenge…'));
+        var asked = staticMode ? send('/challenge', { body: new URLSearchParams({ c: challengeId }) })
+            : send('/challenge?c=' + encodeURIComponent(challengeId));
+        asked.then(function (response) { return response.ok ? response.json() : null; }).catch(function () { return null; }).then(function (found) {
+            if (found && !found.own) {
+                challenge = { name: found.name, score: found.score, day: found.day };
+                try { sessionStorage.setItem('eupoiia-challenge', JSON.stringify(challenge)); } catch (error) {}
+            }
+            if (!sharedActive) return;  // dismissed while loading: the cards are already in play
+            // Their own link: their own result, no challenge. The placeholder goes, so nothing can bring it back.
+            if (found && found.own) { modal.querySelector('.modal-body').innerHTML = ''; closeResult(); return; }
+            var fragment = document.createElement('div'); fragment.innerHTML = found && found.html || '';
+            var card = fragment.querySelector('[data-shared-result]') || sharedPlaceholder('This challenge is unavailable.');
+            var old = modal.querySelector('[data-shared-result]'), note = old && old.querySelector('.shared-notice');
+            var label = note && old.querySelector('[data-play-shared]');
+            showShared(card);
+            if (note) sharedNotice(note.textContent, label && label.textContent);
+        });
+        return firstPick.then(function () { return load(); });
+    }
+    // On the visitor's own result for that day: their score beside the challenger's.
+    function showChallengeScore(card) {
+        var old = card.querySelector('.challenge-compare'); if (old) old.remove();
+        if (!challenge || card.hasAttribute('data-shared-result') || card.dataset.day !== challenge.day) return;
+        var score = card.querySelector('.score'), number = score && score.querySelector('.number');
+        var mine = number ? number.textContent.trim() : '';
+        if (!/^\d+$/.test(mine)) return;
+        var line = document.createElement('p'); line.className = 'note challenge-compare';
+        line.textContent = 'You scored ' + mine + '. ' + challenge.name + ' scored ' + challenge.score + '.';
+        score.insertAdjacentElement('afterend', line);
+    }
     function applyShared(html, waiting) {
         if (!sharedActive || !sharedOwner) return;
         var fragment = document.createElement('div'); fragment.innerHTML = html || '';
@@ -922,19 +979,22 @@
         card.querySelector('.title').textContent = '';
         card.querySelector('.description').textContent = 'Calculating score…';
         card.removeAttribute('data-local-result');
-        card.querySelectorAll('.score-factoids, .rank, .score-identity, [data-play-again], [data-share-result]').forEach(function (node) { node.remove(); });
+        card.querySelectorAll('.score-factoids, .rank, .score-identity, .challenge-compare, [data-play-again], [data-share-result]').forEach(function (node) { node.remove(); });
         if (close) { modal.hidden = true; dailyPrediction = null; }
     }
     function showResult(card) {
         result.innerHTML = '';
         if (sharedActive) {
             deferredOwnResult = card; showProgress(10);
-            sharedNotice("You already finished this day's Daily 10. Continue to see your saved result.", 'See your Daily 10');
+            var ownNumber = card.querySelector('.score .number'), ownScore = ownNumber ? ownNumber.textContent.trim() : '';
+            if (challengeId) sharedNotice('You already played this one' + (/^\d+$/.test(ownScore) ? ' and scored ' + ownScore : '') + '.', 'See your result');
+            else sharedNotice("You already finished this day's Daily 10. Continue to see your saved result.", 'See your Daily 10');
             if (!top()) replaceDeck('<p class="note">Done for this day.</p>', true);
             return;
         }
         modal.style.zIndex = '22';  // the result covers its departing ballot; ordinary deck CSS stays unchanged
         showScoreIdentity(card);
+        showChallengeScore(card);
         // Play again needs another of the day's published sets: none on a page without the static data, or once all are played.
         var again = card.querySelector('[data-play-again]'); if (again && !card.hasAttribute('data-daily-preview') && !(staticClient && staticClient.more())) again.remove();
         if (dailyPrediction && !card.hasAttribute('data-daily-preview') &&
@@ -1335,7 +1395,7 @@
         modal.hidden = true;
         if (sharedActive) {
             sharedActive = false; sharedOwner = '';
-            query.delete('p'); query.set('d', day); if (seed) query.set('seed', seed);
+            query.delete('p'); query.delete('c'); query.set('d', day); if (seed) query.set('seed', seed);
             history.replaceState(null, '', location.pathname + '?' + query + location.hash);
             if (deferredOwnResult) { var own = deferredOwnResult; deferredOwnResult = null; showResult(own); }
             else { var first = top(); if (first) first.querySelector('[data-choice]').focus({ preventScroll: true }); }
@@ -1351,9 +1411,9 @@
         // Play again: the day's next set, in this Daily 10. Its votes keep moving the day's score.
         if (event.target.closest('[data-play-again]') && staticClient && staticClient.again()) { modal.hidden = true; if (window.eupoiiaScore) window.eupoiiaScore.clear(); deck.innerHTML = ''; load(); }
         var shareResult = event.target.closest('[data-share-result]');
-        if (shareResult) {
+        if (shareResult && !shareResult.closest('[data-shared-result]')) {  // only one's own result is shared
             var owner = shareResult.closest('.result-card');
-            shareLink({ kind: 'result', day: owner.dataset.day, p: owner.dataset.handle, seed: owner.dataset.seed }, shareResult.parentNode.querySelector('.copied'));
+            shareChallenge({ day: owner.dataset.day }, shareResult.parentNode.querySelector('.copied'));
         }
     });
 
@@ -1374,6 +1434,7 @@
     var firstPick = !staticClient || !(sessionToken() || returningToAccount) ? Promise.resolve()
         : Promise.race([accountKnown, new Promise(function (resolve) { setTimeout(resolve, 1500); })]);
     function startCards() {
+        if (challengeId) return startChallenge();
         if (!sharedOwner) return firstPick.then(function () { return load(); });
         if (staticClient) {
             sharedActive = true; applyShared(null,true);
