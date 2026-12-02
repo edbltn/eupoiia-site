@@ -214,6 +214,9 @@
         if (guest && guest.name) return guest.name;
         try { return sessionStorage.getItem('cgi_funny') || ''; } catch (e) { return ''; }
     }
+    // iOS Safari turns a tap on plain text into a click only when the element itself listens for one, so each
+    // sign-in line gets a listener of its own; the page's click handler below does the work.
+    function hearsTaps(line) { line.onclick = line.onclick || function () {}; }
     function inviteLine(where) {  // "You're on the leaderboard as <funny name>. Sign in to pick a username."
         where.replaceChildren();
         if (guest && guest.name) {
@@ -273,6 +276,7 @@
         document.querySelectorAll('[data-auth-actions]').forEach(function (actions) {
             actions.hidden = !!currentPlayer || authState !== 'idle';
         });
+        document.querySelectorAll('.sign-in-invite').forEach(hearsTaps);
         if (signInRow) signInRow.hidden = !!currentPlayer || authState !== 'idle' || !signInRow.childNodes.length || !!resultActions;
         if (guestLine) guestLine.hidden = signInRow.hidden;
         if (boardInvite) boardInvite.hidden = !!currentPlayer || authState !== 'idle' || !(guest && guest.name) || !signInProviders.length;
@@ -647,6 +651,9 @@
     });
     document.addEventListener('click', function (event) {
         var prompt = event.target.closest('[data-sign-in]');
+        // The whole line "Sign in to pick a username." is the control, not only its two underlined words.
+        var invitation = !prompt && event.target.closest('.sign-in-invite');
+        if (invitation) prompt = invitation.querySelector('[data-sign-in="open"]');
         if (accountToggle && accountToggle.contains(event.target)) {
             menuOpen(!accountMenu.classList.contains('is-open')); return;
         }
@@ -655,7 +662,10 @@
         if (event.target.closest('.sign-out')) signOut();
         if (prompt) {
             event.preventDefault();
-            if (prompt.dataset.signIn === 'open') { hideResultForSignIn(); state('idle'); menuOpen(true, true); }  // "Sign in to pick a username."
+            if (prompt.dataset.signIn === 'open') {  // "Sign in to pick a username."
+                hideResultForSignIn(); state('idle'); menuOpen(true, true);
+                if (accountPanel && accountPanel.getBoundingClientRect().top < 0) window.scrollTo({ top: 0, left: 0, behavior: 'instant' });  // the panel is under the header
+            }
             else if (prompt.dataset.signIn === 'email') emailSignIn();
             else if (prompt.dataset.signIn === 'bluesky') { hideResultForSignIn(); state('redirect'); location.href = signInLink('bluesky'); }
         }
@@ -968,6 +978,7 @@
             var share = finished.querySelector('[data-share-result]'); if (share) share.remove();
         }
         var invite = finished.querySelector('[data-auth-actions]'); if (invite && (currentPlayer || !signInProviders.length)) invite.remove();
+        if (invite) hearsTaps(invite);
         var number = finished.querySelector('.number');
         if (number && /^\d+$/.test(number.textContent.trim())) finished.dataset.localResult = op;
         finished.querySelectorAll('[data-play-again], [data-go-random], [data-share-result]').forEach(function (action) { action.disabled = true; });
@@ -1023,8 +1034,10 @@
         }
         modal.querySelector('.modal-body').innerHTML = '';
         modal.querySelector('.modal-body').appendChild(card);
-        modal.hidden = ['email', 'name', 'inbox', 'error', 'redirect'].includes(authState);
-        if (modal.hidden) { returnModal = modal; deferredAuthResult = true; }
+        // A confirmed result drawn while its own "Sign in" line has the panel open stays behind the panel.
+        var signingIn = returnModal === modal && accountMenu && accountMenu.classList.contains('is-open');
+        modal.hidden = signingIn || ['email', 'name', 'inbox', 'error', 'redirect'].includes(authState);
+        if (modal.hidden) { returnModal = modal; deferredAuthResult = !signingIn; }
         else modal.querySelector('.modal-box').focus({ preventScroll: true });
         authViews();
         showProgress(10);
