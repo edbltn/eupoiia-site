@@ -539,24 +539,24 @@
                 html += '</td>' + (players ? (votesColumn ? '<td class="num">' + Number(row.n) + '</td>' : '') + '<td class="num wide">' + (row.foresight == null ? '—' : Math.round(row.foresight)) + '</td>' : '<td class="num">' + Math.round(row.rating) + '</td><td class="num">' + row.wins + '–' + row.ties + '–' + row.losses + '</td><td class="num">' + row.votes + '</td>') + '</tr>';
             });
             if (!shown.length) html += '<tr><td colspan="' + (players ? (votesColumn ? 4 : 3) : 5) + '">' + (searching ? 'No matching names.'
-                : !players ? 'No votes yet.' : view === 'today' ? "No players have 4 votes in the Daily 10 yet." : 'No players have 4 votes yet.') + '</td></tr>';
+                : !players ? 'No votes yet.' : view === 'today' ? "No players have 5 votes in the Daily 10 yet." : 'No players have 5 votes yet.') + '</td></tr>';
             html += '</tbody></table>';
             if (all > limit) html += '<nav class="pagination" aria-label="Leaderboard pages"><button type="button" data-static-page="' + Math.max(1, page - 1) + '"' + (page <= 1 ? ' disabled' : '') + '>Previous</button><span>Page ' + page + ' of ' + Math.ceil(all / limit) + '</span><button type="button" data-static-page="' + (page + 1) + '"' + (page * limit >= all ? ' disabled' : '') + '>Next</button></nav>';
-            mount.innerHTML = html + (players ? '<p class="note">Players appear after 4 votes.</p>' : '');
+            mount.innerHTML = html + (players ? '<p class="note">Players appear after 5 votes.</p>' : '');
             mount.querySelectorAll('[data-static-page]').forEach(function (button) { button.addEventListener('click', function () { rowsTable(rows, players, mount, Number(button.dataset.staticPage), view, searching); }); });
         }
-        // Older bundles can contain player rows that predate the four-vote display cutoff.
-        function visiblePlayers(rows) { return rows.filter(function (row) { return Number(row.n) >= 4; }); }
+        // Older bundles can contain player rows that predate the five-vote display cutoff.
+        function visiblePlayers(rows) { return rows.filter(function (row) { return Number(row.n) >= 5; }); }
         function visiblePlayerHtml(html, view) {
             var template = document.createElement('template'); template.innerHTML = html;
             template.content.querySelectorAll('table.board tbody').forEach(function (body) {
                 body.querySelectorAll('tr').forEach(function (row) {
                     var cells = row.querySelectorAll('td');
-                    if (cells.length >= 4 && Number(cells[2].textContent.trim()) < 4) row.remove();
+                    if (cells.length >= 4 && Number(cells[2].textContent.trim()) < 5) row.remove();
                 });
                 if (!body.querySelector('tr')) {
                     var row = document.createElement('tr'), cell = document.createElement('td');
-                    cell.colSpan = 4; cell.textContent = view === 'today' ? 'No players have 4 votes in the Daily 10 yet.' : 'No players have 4 votes yet.';
+                    cell.colSpan = 4; cell.textContent = view === 'today' ? 'No players have 5 votes in the Daily 10 yet.' : 'No players have 5 votes yet.';
                     row.appendChild(cell); body.appendChild(row);
                 }
             });
