@@ -219,8 +219,12 @@
             var saved = stored(dailyKey(state.day), {});
             var pending = queue().filter(function (item) { return pendingHere(item) && item.form.kind === 'daily' && item.form.day === state.day && item.form.seed === state.seed; })
                 .map(function (item) { return key(item.form.a, item.form.b); });
-            var voted = Array.from(new Set((state.voted || []).concat(pending)));
-            dailyState = { day: state.day, seed: state.seed || saved.seed, voted: voted, done: Math.max(state.done || 0, voted.length),
+            var ownPairs = state.pairs || saved.pairs || [];
+            var ownKeys = new Set(ownPairs.map(function (pair) { return key(pair[0], pair[1]); }));
+            var voted = Array.from(new Set((state.voted || []).concat(pending.filter(function (pair) { return !ownKeys.size || ownKeys.has(pair); }))));
+            var pendingSkips = queue().filter(function (item) { return pendingHere(item) && item.form.kind === 'daily' && item.form.day === state.day && item.form.choice === 'skip'; }).map(function (item) { return key(item.form.a, item.form.b); });
+            var skipped = Array.from(new Set((state.skipped || []).concat(pendingSkips)));
+            dailyState = { day: state.day, seed: state.seed || saved.seed, voted: voted, skipped: skipped, done: Math.max(state.done || 0, voted.length),
                 finished: state.finished, result_html: state.result_html || null,
                 pairs: state.pairs || (saved.seed === state.seed ? saved.pairs : null) };
             if (state.seed) selectedSeed = state.seed;
@@ -337,6 +341,7 @@
                 var own = serverDaily && serverDaily.day === day && serverDaily.seed && serverDaily.done > 0 ? serverDaily : saved;
                 if (own.seed && own.seed === saved.seed) {
                     own = Object.assign({},own,{voted:Array.from(new Set((own.voted || []).concat(saved.voted || []))),
+                        skipped:Array.from(new Set((own.skipped || []).concat(saved.skipped || []))),
                         pairs:own.pairs || saved.pairs,result_html:own.result_html || saved.result_html});
                     own.done = Math.max(own.done || 0,own.voted.length);
                 }
@@ -345,19 +350,18 @@
                     (serverDaily && serverDaily.seed === selectedSeed && serverDaily.pairs) ||
                     (serverDaily && serverDaily.requested && serverDaily.requested.seed === selectedSeed && serverDaily.requested.pairs);
                 if (!pairs) throw new Error('unknown seed');
-                dailyState = { day: day, seed: selectedSeed, voted: own.seed === selectedSeed ? own.voted || [] : [], done: own.seed === selectedSeed ? own.done || 0 : 0,
+                dailyState = { day: day, seed: selectedSeed, voted: own.seed === selectedSeed ? own.voted || [] : [], skipped: own.skipped || [], done: own.seed === selectedSeed ? own.done || 0 : 0,
                     finished: own.seed === selectedSeed && own.finished, result_html: own.seed === selectedSeed ? own.result_html : null, pairs:pairs };
                 keep(dailyKey(day), dailyState);
                 // Play again: once the player's own ten are done, another of the day's sets, with its own count of ten.
                 var round = dailyState.finished ? stored(againKey(day), null) : null, again = round && value.orders[round.seed] && roundOpen(round, day);
                 if (dailyState.result_html && !again) return dailyState.result_html;
                 var set = again ? value.orders[round.seed] : pairs, setSeed = again ? round.seed : selectedSeed, voted = again ? round.voted : dailyState.voted;
-                var done = new Set(voted), remaining = set.map(function (pair, index) { return { pair: pair, index: index }; })
+                var done = new Set(voted.concat(dailyState.skipped || [])), remaining = set.map(function (pair, index) { return { pair: pair, index: index }; })
                     .filter(function (item) { return pictured({a:item.pair[0],b:item.pair[1]},value.contenders) && !done.has(key(item.pair[0], item.pair[1])); });
-                var rotation = stored(dailyKey(day) + '-skips-' + setSeed, []);
-                function priority(item) { var k = key(item.pair[0], item.pair[1]); if (preferred === k && (!seed || seed === selectedSeed)) return -1; var n = rotation.indexOf(k); return n < 0 ? 0 : n + 1; }
+                function priority(item) { var k = key(item.pair[0], item.pair[1]); return preferred === k && (!seed || seed === selectedSeed) ? -1 : 0; }
                 remaining.sort(function (a, b) { return priority(a) - priority(b) || a.index - b.index; });
-                var progress = '<div class="progress-now" hidden data-day="' + day + '" data-seed="' + escape(selectedSeed) + '" data-done="' + (again ? voted.length : dailyState.done) + '"></div>';
+                var progress = '<div class="progress-now" hidden data-day="' + day + '" data-seed="' + escape(selectedSeed) + '" data-done="' + (again ? roundDone(round) : dailyState.done) + '"></div>';
                 return progress + remaining.slice(0, 3).map(function (item) {
                     var pair = item.pair, html = value.html[pair[0] + '-' + pair[1]] || renderPair(pair[0],pair[1],value.contenders);
                     return cardHtml({ a: pair[0], b: pair[1], html: html }, 'daily', day, setSeed, item.index);
@@ -457,11 +461,8 @@
         }
         function choose(choice, card, previewOp) {
             var a = card.dataset.a || card.querySelector('.half-a').dataset.qid, b = card.dataset.b || card.querySelector('.half-b').dataset.qid;
-            if (choice === 'skip') {
-                if (card.dataset.kind === 'daily' && dailyData) {
-                    var rotationKey = dailyKey(card.dataset.day) + '-skips-' + card.dataset.seed;
-                    var rotation = stored(rotationKey, []).filter(function (k) { return k !== key(a,b); }); rotation.push(key(a,b)); keep(rotationKey, rotation);
-                } else { var index = pool.findIndex(function (p) { return p.a === a && p.b === b; }); if (index >= 0) pool.push(pool.splice(index, 1)[0]); }
+            if (choice === 'skip' && card.dataset.kind !== 'daily') {
+                var index = pool.findIndex(function (p) { return p.a === a && p.b === b; }); if (index >= 0) pool.push(pool.splice(index, 1)[0]);
                 savePool();
                 return Promise.resolve();
             }
@@ -475,15 +476,16 @@
                 Object.assign(item.form, { day: card.dataset.day, seed: card.dataset.seed, position: card.dataset.position });
                 var localKey = 'eupoiia-daily-' + item.form.day + '-' + choiceScope;
                 var local = stored(localKey, { day: item.form.day, seed: item.form.seed, voted: [], done: 0 });
+                if (choice === 'skip') local.skipped = Array.from(new Set((local.skipped || []).concat([key(a, b)])));
                 var round = stored(localKey + '-again', null);
                 if (round && round.seed === item.form.seed) {  // a Play again card: its own set's count, and the day's pairs so far
                     round.voted = Array.from(new Set(round.voted.concat([key(a, b)]))); round.all = Array.from(new Set((round.all || []).concat([key(a, b)])));
-                    keep(localKey + '-again', round);
+                    keep(localKey + '-again', round); keep(localKey, local);
                 } else { local.voted = Array.from(new Set(local.voted.concat([key(a, b)]))); local.done = local.voted.length; keep(localKey, local); }
             }
             items.push(item);
             if (!saveQueue(items)) { options.notice('Keep this tab open until your vote is saved.'); }
-            mark(a, b, choiceScope); paused = false; flush();
+            if (choice !== 'skip') mark(a, b, choiceScope); paused = false; flush();
             });
         }
         // Play again (Eric, 11/28). A day is twenty contenders and a seed pairs them into ten; the day's file holds a bank of
@@ -492,7 +494,12 @@
         // player's ten are done, and a pair that comes back replaces the earlier vote there (record_the_vote).
         function againKey(day) { return dailyKey(day) + '-again'; }
         function waiting(day) { return queue().some(function (item) { return pendingHere(item) && item.form.kind === 'daily' && item.form.day === day; }); }
-        function roundOpen(round, day) { return round.voted.length < 10 || waiting(day); }  // cards left, or its last answer still due
+        function roundDone(round) {
+            var handled = new Set(round.voted.concat(dailyState && dailyState.skipped || []));
+            var pairs = dailyData && dailyData.orders[round.seed];
+            return pairs ? pairs.filter(function (pair) { return handled.has(key(pair[0], pair[1])); }).length : round.voted.length;
+        }
+        function roundOpen(round, day) { return roundDone(round) < 10 || waiting(day); }  // cards left, or its last answer still due
         function nextSet() {  // an order not played yet, with the fewest pairs already voted on that day; null when none is left
             if (!dailyState || !dailyState.finished || !dailyData || dailyData.day !== dailyState.day) return null;
             var round = stored(againKey(dailyState.day), {}), played = new Set([dailyState.seed].concat(round.played || []));
@@ -513,7 +520,7 @@
         function dayState() {  // while a Play again set is open: its own count, and no result until its last vote is saved
             var round = dailyState && dailyState.finished ? stored(againKey(dailyState.day), null) : null;
             if (!round || !round.seed) return dailyState;
-            return Object.assign({}, dailyState, { done: Math.min(10, round.voted.length), result_html: roundOpen(round, dailyState.day) ? null : dailyState.result_html });
+            return Object.assign({}, dailyState, { done: Math.min(10, roundDone(round)), result_html: roundOpen(round, dailyState.day) ? null : dailyState.result_html });
         }
         function shared(day, handle, seed) {
             day = day || nyDay();

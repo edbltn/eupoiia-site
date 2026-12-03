@@ -680,12 +680,12 @@
                 var token = sessionToken();
                 function confirmed() {
                     if (token !== sessionToken()) return;
-                    learnFunnyName();
+                    if (!item || item.form.choice !== 'skip') learnFunnyName();
                     var waiting = accountPanel.querySelector('.vote-error[data-drain-wait]');
                     if (waiting) waiting.remove();
                     if (!deck) return;
                     if (answer.counted_html) result.innerHTML = answer.counted_html;
-                    if (window.eupoiiaScore && (!item || item.op !== dailyResultOp)) window.eupoiiaScore.reconcile(answer, item && item.created, item && item.op);
+                    if (answer.score && window.eupoiiaScore && (!item || item.op !== dailyResultOp)) window.eupoiiaScore.reconcile(answer, item && item.created, item && item.op);
                     prefetchScores();
                     var state = staticClient.state();
                     if (state && mode === 'daily') {
@@ -1019,9 +1019,10 @@
         showChallengeScore(card);
         // Play again needs another of the day's published sets: none on a page without the static data, or once all are played.
         var again = card.querySelector('[data-play-again]'); if (again && !card.hasAttribute('data-daily-preview') && !(staticClient && staticClient.more())) again.remove();
-        if (dailyPrediction && !card.hasAttribute('data-daily-preview') &&
-            dailyPrediction.card.dataset.day === card.dataset.day && dailyPrediction.card.dataset.seed === card.dataset.seed) {
-            var current = dailyPrediction.card, focused = document.activeElement;
+        var existing = dailyPrediction ? dailyPrediction.card : (!modal.hidden && dailyResultOp ? modal.querySelector('.modal-body .result-card') : null);
+        if (existing && !card.hasAttribute('data-daily-preview') &&
+            existing.dataset.day === card.dataset.day && existing.dataset.seed === card.dataset.seed) {
+            var current = existing, focused = document.activeElement;
             var action = focused && ['data-play-again','data-go-random','data-share-result'].find(function (name) { return focused.hasAttribute(name); });
             current.replaceChildren.apply(current, Array.from(card.childNodes));
             Array.from(card.attributes).forEach(function (attr) { current.setAttribute(attr.name,attr.value); });
