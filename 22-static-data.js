@@ -150,6 +150,7 @@
                 var first = (file(source, kind, day) || source.base === base) ? from(source, kind, day)
                     : published().then(function (fresh) { return from(fresh, kind, day, 8000); });
                 return first.catch(function () {
+                    if (kind.slice(0, 5) === 'deck_' && arm(source)) throw new Error('assigned deck unavailable');
                     if (bootstrap) return from({ manifest: bootstrap.manifest, base: fallback }, kind, day);
                     throw new Error('snapshot unavailable');
                 });
@@ -304,15 +305,23 @@
             });
         }
         function randomCards() {
-            return (pool.length ? Promise.resolve(null) : data('deck_start').catch(function () { return data('deck_first'); })).then(function (value) {
+            // Assignment is only authoritative in the published manifest. Wait for its bounded
+            // initial fetch even when a bundled or saved deck is immediately available.
+            return primary.catch(function () { return null; }).then(function () {
+                if (isPublished(current)) {
+                    var assigned = armName(current);
+                    pool = pool.filter(function (pair) { return (pair.x || '') === assigned; });
+                }
+                return pool.length ? null : data('deck_start').catch(function () { return data('deck_first'); });
+            }).then(function (value) {
                 if (!pool.length && value) { pool = shuffled(value.pairs); poolCards = value.cards || {}; template = value.template || pool[0] && pool[0].html || ''; }
                 var refresh = Date.now() - poolChecked >= 60000;
                 // A pool saved under another variant (the experiment began, ended or moved this browser) is replaced now.
                 var want = isPublished(current) ? armName(current) : null;
-                var moved = want !== null && movedFor !== want && availablePool().slice(3).some(function (pair) { return (pair.x || '') !== want; });
+                var moved = want !== null && movedFor !== want && availablePool().some(function (pair) { return (pair.x || '') !== want; });
                 var replenish = availablePool().length < 3 || refresh || moved;
                 var replenished = replenish ? ((poolLoaded || refresh) ? read(base + 'manifest.json').then(function (m) { current = { manifest: m, base: base }; noteArm(); }).catch(function () {}) : Promise.resolve())
-                    .then(function () { poolChecked = Date.now(); movedFor = want; return fillPool(); }).catch(function () {}) : Promise.resolve();
+                    .then(function () { poolChecked = Date.now(); movedFor = want; if (isPublished(current)) { var assigned = armName(current); pool = pool.filter(function (pair) { return (pair.x || '') === assigned; }); } return fillPool(); }).catch(function () {}) : Promise.resolve();
                 return replenished.then(function () {
                     savePool();
                     return availablePool().slice(0, 3).map(function (pair) { return cardHtml(pair); }).join('') || '<p class="note">You have played this saved deck. More matchups will be ready when the connection returns.</p>';
