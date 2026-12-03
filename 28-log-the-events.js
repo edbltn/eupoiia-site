@@ -60,8 +60,7 @@
         var now = performance.now(), when = at == null ? now : at;
         var event = { id: randomId(), e: name, imp: impression.id, t: Math.round(Date.now() - (now - when)),
             dt: Math.max(0, Math.round(when - impression.shown)), mode: impression.mode };
-        var experiment = window.eupoiiaExperiment;
-        if (experiment && experiment.id) { event.exp = experiment.id; event['var'] = experiment.variant; }
+        if (impression.exp) { event.exp = impression.exp; event['var'] = impression.variant; }
         for (var key in fields) if (fields[key] != null && fields[key] !== '') event[key] = fields[key];
         waiting.push(event);
         if (waiting.length > 300) waiting.shift();
@@ -102,6 +101,7 @@
     function adopt(card) {  // the deck draws the same pair again as a new element: still the same impression
         cur.card = card;
         card.dataset.imp = cur.id;  // 22-static-data.js sends it with the vote, so the saved vote joins this impression
+        if (cur.exp) card.dataset.imparm = cur.exp + ':' + cur.variant; else delete card.dataset.imparm;
         if (cur.visible) return;
         if (visible) { visible.disconnect(); visible.observe(card); } else painted(cur);
     }
@@ -109,6 +109,9 @@
         var mode = KIND[card.dataset.kind] || (card.dataset.day ? 'daily10' : PAGE[game.dataset.mode] || 'random');
         cur = { id: randomId(), key: key, card: card, mode: mode, shown: performance.now(), visible: false, first: false, done: false,
             reversals: 0, opens: 0, hides: 0, down: null, acted: null, clicked: null, dragged: 0, swiped: -1e9, drag: null };
+        // The experiment variant: a Random pair's is the one whose pool it was dealt from; any other pair's is this browser's.
+        var arm = mode === 'random' ? String(card.dataset.arm || '').split(':') : null, mine = window.eupoiiaExperiment;
+        if (arm ? arm.length === 2 : mine && mine.id) { cur.exp = arm ? arm[0] : mine.id; cur.variant = arm ? arm[1] : mine.variant; }
         log('pair_shown', cur, { l: qid(card, 'a'), r: qid(card, 'b'), pos: place(), pv: pageVersion,
             sv: card.dataset.sv || (mode === 'daily10' ? 'daily10-v0' : mode === 'link' ? 'link' : 'unversioned'),
             seed: mode === 'daily10' ? card.dataset.seed : card.dataset.sseed,
@@ -197,6 +200,20 @@
     deck.addEventListener('toggle', function (event) {
         if (inCard(event) && event.target.open && cur.opens++ < 20) log('read_more_open', cur, { side: sideOf(event.target) });
     }, true);
+    // The experiment variant this browser is in, once per page and again if it changes (98-run-experiments): a visit
+    // counts for its variant even when the player leaves before another pair is dealt.
+    var told = '';
+    function assigned() {
+        try {
+            var mine = window.eupoiiaExperiment, name = mine && mine.id ? mine.id + ':' + mine.variant : '';
+            if (!name || name === told) return;
+            told = name;
+            log('assigned', { id: randomId(), shown: performance.now(), mode: PAGE[game.dataset.mode] || 'random', exp: mine.id, variant: mine.variant }, {});
+            plan(true);
+        } catch (e) {}
+    }
+    window.addEventListener('eupoiia-experiment', assigned);
+    assigned();
     document.addEventListener('visibilitychange', function () {
         if (document.visibilityState === 'hidden') { if (cur && !cur.done && cur.hides++ < 5) log('hidden', cur, {}); send(); }
         else if (cur && !cur.done && !cur.visible && cur.card.isConnected) adopt(cur.card);

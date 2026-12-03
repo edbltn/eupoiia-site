@@ -18,7 +18,7 @@
         var base = options.base, fallback = options.fallback, memory = new Map(), bootstrap = options.bootstrap;
         var owner = null, identityVersion = 0, serverDaily = null, dailyData = null, dailyState = null;
         var boardKey = null;  // the caller's own Players row: an account's, or a signed-out tab's under its funny name
-        var pool = [], poolCards = {}, poolLoaded = false, poolChecked = Date.now(), template = '', selectedDay = '', selectedSeed = '', sharedPair = false;
+        var pool = [], poolCards = {}, poolLoaded = false, movedFor = null, poolChecked = Date.now(), template = '', selectedDay = '', selectedSeed = '', sharedPair = false;
         var startDraw = Math.random();  // one shard per visit, independent of other visitors
         var seen = new Set(), paused = false, flushing = false, timer = null, meContext = {}, playerBoards = null;
         var QUEUE = 'eupoiia-vote-queue-v1', attempts = 0, boardUpdate = null;
@@ -79,29 +79,69 @@
         var bundledToday = !!bundled && bundled.manifest.today === nyDay();
         var ready = bundledToday ? Promise.resolve(bundled) : primary;
         var current = bundledToday ? bundled : null, patient = null;
-        primary.then(function (fresh) { current = fresh; }).catch(function () {});
+        primary.then(function (fresh) { current = fresh; noteArm(); }).catch(function () {});
         function published() {  // the published manifest; asked once more, with patience, if the quick read failed
             return primary.then(function (source) { if (source.base === base) return source; throw new Error('bundled'); }).catch(function () {
-                if (!patient) patient = read(base + 'manifest.json', 8000).then(function (manifest) { return current = { manifest: manifest, base: base }; })
+                if (!patient) patient = read(base + 'manifest.json', 8000).then(function (manifest) { current = { manifest: manifest, base: base }; noteArm(); return current; })
                     .catch(function (error) { patient = null; throw error; });
                 return patient;
             });
         }
+        // The running experiment (98-run-experiments). This browser's variant is sticky: the same hash of the experiment's
+        // id and the browser's id as read_the_config.bucket, and the variants take the 100 buckets in the order written.
+        function bucket(id, unit) {
+            var bytes = new TextEncoder().encode(id + ':' + unit), h = 0x811c9dc5;
+            for (var i = 0; i < bytes.length; i++) h = Math.imul(h ^ bytes[i], 0x01000193);
+            h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); h ^= h >>> 16;
+            return (h >>> 0) % 100;
+        }
+        function arm(source) {  // this browser's variant in the experiment the manifest names, or null
+            try {
+                // Only the published manifest: the page's bundle holds the ordinary files alone, whatever its manifest names.
+                var experiment = isPublished(source) && source.manifest.experiment, upto = 0;
+                if (!experiment || !options.tab) return null;
+                var place = bucket(experiment.id, options.tab);
+                for (var i = 0; i < experiment.variants.length; i++) {
+                    var one = experiment.variants[i];
+                    upto += one.percent;
+                    if (place < upto) return { id: experiment.id, variant: one.name, files: one.files || {}, starts: one.deck_starts || [] };
+                }
+            } catch (e) {}
+            return null;
+        }
+        function armName(source) { var mine = arm(source); return mine ? mine.id + ':' + mine.variant : ''; }
+        function isPublished(source) { return !!source && source.base === base; }
+        function noteArm() {  // for the event log: the variant the published manifest puts this browser in
+            if (!isPublished(current)) return;
+            var mine = arm(current);
+            window.eupoiiaExperiment = mine ? { id: mine.id, variant: mine.variant } : null;
+            try { window.dispatchEvent(new Event('eupoiia-experiment')); } catch (e) {}
+        }
         function file(source, kind, day) {
-            if (kind === 'deck_pool_wide') return source.manifest.files.deck_pool_wide || source.manifest.files.deck_pool;
+            var mine = kind.slice(0, 5) === 'deck_' ? arm(source) : null;
+            if (kind === 'deck_pool_wide') return mine && mine.files.deck_pool_wide || source.manifest.files.deck_pool_wide || source.manifest.files.deck_pool;
             if (kind === 'deck_start') {
-                var starts = source.manifest.deck_starts || [];
-                return starts.length ? starts[Math.floor(startDraw * starts.length)] : source.manifest.files.deck_first;
+                var starts = mine && mine.starts.length ? mine.starts : source.manifest.deck_starts || [];
+                return starts.length ? starts[Math.floor(startDraw * starts.length)] : mine && mine.files.deck_first || source.manifest.files.deck_first;
             }
+            if (kind === 'deck_first' && mine && mine.files.deck_first) return mine.files.deck_first;
             return kind === 'daily' || kind === 'results' ? source.manifest[kind][day] : source.manifest.files[kind];
         }
         function from(source, kind, day, patience) {
             var name = file(source, kind, day);
             if (!name) return Promise.reject(new Error('missing static day'));
-            if (bootstrap && source.base === fallback && bootstrap.files && bootstrap.files[name]) return Promise.resolve(bootstrap.files[name]);
-            var url = source.base + name;
-            if (!memory.has(url)) memory.set(url, read(url, patience).catch(function (error) { memory.delete(url); throw error; }));
-            return memory.get(url);
+            var found;
+            if (bootstrap && source.base === fallback && bootstrap.files && bootstrap.files[name]) found = Promise.resolve(bootstrap.files[name]);
+            else {
+                var url = source.base + name;
+                if (!memory.has(url)) memory.set(url, read(url, patience).catch(function (error) { memory.delete(url); throw error; }));
+                found = memory.get(url);
+            }
+            if (kind.slice(0, 5) !== 'deck_') return found;
+            var name_ = armName(source);  // each pair remembers the variant whose pool it came from
+            return found.then(function (value) {
+                return Object.assign({}, value, { pairs: (value.pairs || []).map(function (pair) { return name_ ? Object.assign({}, pair, { x: name_ }) : pair; }) });
+            });
         }
         function data(kind, day) {
             return ready.then(function (initial) {
@@ -225,6 +265,7 @@
             article.dataset.kind = kind || 'pool'; article.dataset.a = pair.a; article.dataset.b = pair.b;
             if (pair.proof) article.dataset.proof = pair.proof;
             if (pair.sv) { article.dataset.sv = pair.sv; if (pair.seed != null) article.dataset.sseed = pair.seed; }  // how the pair was drawn, for the event log
+            if (pair.x) article.dataset.arm = pair.x;  // and the experiment variant whose pool it came from
             if (day) { article.dataset.day = day; article.dataset.seed = seed; article.dataset.position = position; }
             return article.outerHTML;
         }
@@ -266,9 +307,12 @@
             return (pool.length ? Promise.resolve(null) : data('deck_start').catch(function () { return data('deck_first'); })).then(function (value) {
                 if (!pool.length && value) { pool = shuffled(value.pairs); poolCards = value.cards || {}; template = value.template || pool[0] && pool[0].html || ''; }
                 var refresh = Date.now() - poolChecked >= 60000;
-                var replenish = availablePool().length < 3 || refresh;
-                var replenished = replenish ? ((poolLoaded || refresh) ? read(base + 'manifest.json').then(function (m) { current = { manifest: m, base: base }; }).catch(function () {}) : Promise.resolve())
-                    .then(function () { poolChecked = Date.now(); return fillPool(); }).catch(function () {}) : Promise.resolve();
+                // A pool saved under another variant (the experiment began, ended or moved this browser) is replaced now.
+                var want = isPublished(current) ? armName(current) : null;
+                var moved = want !== null && movedFor !== want && availablePool().slice(3).some(function (pair) { return (pair.x || '') !== want; });
+                var replenish = availablePool().length < 3 || refresh || moved;
+                var replenished = replenish ? ((poolLoaded || refresh) ? read(base + 'manifest.json').then(function (m) { current = { manifest: m, base: base }; noteArm(); }).catch(function () {}) : Promise.resolve())
+                    .then(function () { poolChecked = Date.now(); movedFor = want; return fillPool(); }).catch(function () {}) : Promise.resolve();
                 return replenished.then(function () {
                     savePool();
                     return availablePool().slice(0, 3).map(function (pair) { return cardHtml(pair); }).join('') || '<p class="note">You have played this saved deck. More matchups will be ready when the connection returns.</p>';
@@ -415,7 +459,7 @@
             var token = options.token(), choiceOwner = owner && owner.handle, choiceScope = scope();
             return credential(token).then(function (fingerprint) {
             var items = queue(), item = { op: previewOp || crypto.randomUUID().replace(/-/g, ''), session: options.tab, owner: choiceOwner || null, credential: fingerprint,
-                form: { kind: card.dataset.kind || 'pool', a: a, b: b, choice: choice, proof: card.dataset.proof || '', imp: card.dataset.imp || '' }, created: Date.now() };
+                form: { kind: card.dataset.kind || 'pool', a: a, b: b, choice: choice, proof: card.dataset.proof || '', imp: card.dataset.imp || '', arm: card.dataset.imparm || '' }, created: Date.now() };
             card.dataset.scoreOp = item.op;  // the feedback belongs to this exact gesture, even when timestamps coincide
             if (item.form.kind === 'daily') {
                 item.ledgerScope = choiceScope;
