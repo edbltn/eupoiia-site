@@ -57,8 +57,9 @@
         function dailyKey(day) { return 'eupoiia-daily-' + day + '-' + scope(); }
         function seenKey() { return 'eupoiia-voted-pairs-v1-' + scope(); }
         // A saved deck keeps each card's HTML as it was drawn, so its key carries the card markup's version: when the markup
-        // changes, bump it so old decks are dropped (v4: description-only contender info, 11/29).
-        var DECK_VERSION = 4;
+        // changes, bump it so old decks are dropped (v4: description-only contender info, 11/29;
+        // v5: pairs say how they were drawn, and decks saved before the similarity sampler are dropped, 12/02).
+        var DECK_VERSION = 5;
         function deckKey() { return 'eupoiia-deck-v' + DECK_VERSION + '-' + scope(); }
         try { Object.keys(localStorage).forEach(function (k) { var m = /^eupoiia-deck-v([0-9]+)-/.exec(k); if (m && +m[1] < DECK_VERSION) localStorage.removeItem(k); }); } catch (e) {}
         var cachedIdentity = stored('eupoiia-public-account-v1', null), initialToken = options.token();
@@ -223,6 +224,7 @@
             if (imagesRequired() && article.querySelectorAll('.half > .picture img').length!==2) return '';
             article.dataset.kind = kind || 'pool'; article.dataset.a = pair.a; article.dataset.b = pair.b;
             if (pair.proof) article.dataset.proof = pair.proof;
+            if (pair.sv) { article.dataset.sv = pair.sv; if (pair.seed != null) article.dataset.sseed = pair.seed; }  // how the pair was drawn, for the event log
             if (day) { article.dataset.day = day; article.dataset.seed = seed; article.dataset.position = position; }
             return article.outerHTML;
         }
@@ -413,7 +415,7 @@
             var token = options.token(), choiceOwner = owner && owner.handle, choiceScope = scope();
             return credential(token).then(function (fingerprint) {
             var items = queue(), item = { op: previewOp || crypto.randomUUID().replace(/-/g, ''), session: options.tab, owner: choiceOwner || null, credential: fingerprint,
-                form: { kind: card.dataset.kind || 'pool', a: a, b: b, choice: choice, proof: card.dataset.proof || '' }, created: Date.now() };
+                form: { kind: card.dataset.kind || 'pool', a: a, b: b, choice: choice, proof: card.dataset.proof || '', imp: card.dataset.imp || '' }, created: Date.now() };
             card.dataset.scoreOp = item.op;  // the feedback belongs to this exact gesture, even when timestamps coincide
             if (item.form.kind === 'daily') {
                 item.ledgerScope = choiceScope;
