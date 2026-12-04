@@ -21,7 +21,13 @@
     }
     var api = game.dataset.api;
     var mode = game.dataset.mode;
+    var accountDaily = null;
+    var randomLink = document.querySelector('.tab-group .sub-tabs a[href="' + game.dataset.home + '"]');
+    if (randomLink) randomLink.href = game.dataset.home + '?mode=random';
     var query = new URLSearchParams(location.search);
+    var defaultMode = mode === 'infinite' && !query.toString();
+    if (mode === 'infinite' && !query.has('mode') && query.get('d') && query.get('seed')) mode = 'daily';
+    if (mode === 'infinite' && query.get('mode') === 'daily') mode = 'daily';
     var early = window.cgiEarlyDeck;
     var day = query.get('d') || query.get('daily') || '';
     var seed = query.get('seed') || '';
@@ -98,7 +104,7 @@
         var request;
         if (staticMode && path === '/me') {
             request = send(path, { body: new URLSearchParams({context:'static', day:day || window.eupoiiaStatic.today(), seed:seed,
-                p:query.get('p') || '', daily:mode === 'daily' || mode === 'pair' && day ? '1' : '',
+                p:query.get('p') || '', daily:defaultMode || mode === 'daily' || mode === 'pair' && day ? '1' : '',
                 board:mode === 'players' ? query.get('board') || 'today' : ''}) });
         } else if (early && early.request && early.path === path) {
             request = early.request.then(function (response) {
@@ -576,7 +582,7 @@
             if (requestToken !== sessionToken()) return refreshAccount(reactive);
             var me = JSON.parse(text);
             if (!Object.prototype.hasOwnProperty.call(me,'player') || !Array.isArray(me.sign_in)) return;
-            var next = me.player; accountConfirmed++;
+            var next = me.player; accountDaily = me.daily || null; accountConfirmed++;
             if (!next && requestToken) { cookie('cgi_session','',0); requestToken = ''; }
             showAccount(me); cacheAccount(next,requestToken);
             var known;
@@ -1424,7 +1430,7 @@
             else { var first = top(); if (first) first.querySelector('[data-choice]').focus({ preventScroll: true }); }
             return;
         }
-        location.href = game.dataset.home;
+        location.href = game.dataset.home + (staticMode ? '?mode=random' : '');
     }
     document.addEventListener('keydown', function (event) {
         if (event.key === 'Escape' && !modal.hidden) closeResult();
@@ -1455,10 +1461,22 @@
     // A signed-in page waits for the account read (1.5 s at most) before its one pick, so the pick already leaves
     // out what the account voted on elsewhere and continues the account's Daily 10. A signed-out page picks at once.
     var firstPick = !staticClient || !(sessionToken() || returningToAccount) ? Promise.resolve()
-        : Promise.race([accountKnown, new Promise(function (resolve) { setTimeout(resolve, 1500); })]);
+        : defaultMode ? accountKnown : Promise.race([accountKnown, new Promise(function (resolve) { setTimeout(resolve, 1500); })]);
     function startCards() {
         if (challengeId) return startChallenge();
-        if (!sharedOwner) return firstPick.then(function () { return load(); });
+        if (!sharedOwner) return firstPick.then(function () {
+            if (defaultMode && staticClient) {
+                if (sessionToken() && !accountConfirmed) { deck.innerHTML = offline(); return; }
+                var record;
+                if (sessionToken()) record = accountDaily && accountDaily.day === window.eupoiiaStatic.today() ? accountDaily : null;
+                else { try { record = JSON.parse(localStorage.getItem('eupoiia-daily-' + window.eupoiiaStatic.today() + '-' + tab)); } catch (e) {} }
+                var finished = record && (record.finished || (!sessionToken() && record.done >= 10 && Array.isArray(record.pairs) && new Set((record.voted || []).concat(record.skipped || [])).size >= 10));
+                mode = finished ? 'infinite' : 'daily';
+                var links = document.querySelectorAll('.tab-group .sub-tabs a');
+                if (links.length >= 2) { links[0].removeAttribute('aria-current'); links[1].removeAttribute('aria-current'); links[mode === 'daily' ? 0 : 1].setAttribute('aria-current', 'page'); }
+            }
+            return load();
+        });
         if (staticClient) {
             sharedActive = true; applyShared(null,true);
             staticClient.shared(day,sharedOwner,seed).then(function (html) { if (!sharedFromAccount) applyShared(html,!html); });
