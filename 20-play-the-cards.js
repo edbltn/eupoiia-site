@@ -680,7 +680,7 @@
     if (staticMode) {
         var bootstrapNode = document.getElementById('cgi-static-bootstrap');
         staticClient = window.eupoiiaStatic.create({base:game.dataset.staticBase, fallback:game.dataset.staticFallback,
-            bootstrap:bootstrapNode ? JSON.parse(bootstrapNode.textContent) : null, home:home, tab:tab, token:sessionToken, send:send,
+            bootstrap:bootstrapNode ? JSON.parse(bootstrapNode.textContent) : null, home:home, tab:tab, token:sessionToken, send:send, deferCachedOwner:defaultMode,
             refresh:function () { refreshAccount(false); }, notice:staticNotice,
             saved:function (answer, item) {
                 var token = sessionToken();
@@ -1466,7 +1466,8 @@
         if (challengeId) return startChallenge();
         if (!sharedOwner) return firstPick.then(function () {
             if (defaultMode && staticClient) {
-                if (sessionToken() && !accountConfirmed) { deck.innerHTML = offline(); return; }
+                // If /me is unavailable, start a fresh Daily 10 rather than treating a
+                // cached display identity as an account record or blocking the deck.
                 var record;
                 if (sessionToken()) record = accountDaily && accountDaily.day === window.eupoiiaStatic.today() ? accountDaily : null;
                 else { try { record = JSON.parse(localStorage.getItem('eupoiia-daily-' + window.eupoiiaStatic.today() + '-' + tab)); } catch (e) {} }

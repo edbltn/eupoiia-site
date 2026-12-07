@@ -53,7 +53,11 @@
                 return Array.from(new Uint8Array(bytes)).map(function (n) { return n.toString(16).padStart(2, '0'); }).join('');
             });
         }
-        function scope() { return owner ? owner.handle : options.tab; }
+        function scope() {
+            // An unconfirmed cookie must not inherit another visitor's saved browser day.
+            return owner ? owner.handle : options.deferCachedOwner && options.token() && currentCredential
+                ? options.tab + '-unconfirmed-' + currentCredential : options.tab;
+        }
         function dailyKey(day) { return 'eupoiia-daily-' + day + '-' + scope(); }
         function seenKey() { return 'eupoiia-voted-pairs-v1-' + scope(); }
         // A saved deck keeps each card's HTML as it was drawn, so its key carries the card markup's version: when the markup
@@ -65,7 +69,7 @@
         var cachedIdentity = stored('eupoiia-public-account-v1', null), initialToken = options.token();
         var identityBoot = credential(initialToken).then(function (stamp) {
             if (options.token() === initialToken) currentCredential = stamp;
-            if (cachedIdentity && stamp && cachedIdentity.credential === stamp && options.token() === initialToken) owner = cachedIdentity.player;
+            if (!options.deferCachedOwner && cachedIdentity && stamp && cachedIdentity.credential === stamp && options.token() === initialToken) owner = cachedIdentity.player;
             seen = new Set(stored(seenKey(), []));
             restorePool();
         });
