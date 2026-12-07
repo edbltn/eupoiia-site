@@ -607,7 +607,7 @@
                     table.querySelectorAll('.score-method,.pagination').forEach(function (e) { e.remove(); });
                 }
                 var modeKey = players ? (view === 'random' ? 'infinite' : view === 'all' ? null : 'daily') : view === 'daily-today' ? 'daily' : null;
-                explanation.innerHTML = (modeKey ? '<p class="note">' + (top.mode_first && top.mode_first[modeKey] ? 'Counts votes from ' + escape(top.mode_first[modeKey]) + '.' : 'No dated votes yet.') + '</p>' : '') + part.explanation_html;
+                explanation.innerHTML = (view === 'daily-today' ? '<p class="note">Counts today’s Daily 10 votes.</p>' : modeKey ? '<p class="note">' + (top.mode_first && top.mode_first[modeKey] ? 'Counts votes from ' + escape(top.mode_first[modeKey]) + '.' : 'No dated votes yet.') + '</p>' : '') + part.explanation_html;
                 // Public snapshots can still carry the older wording until the next API release.
                 if (players) explanation.querySelectorAll('p').forEach(function (p) {
                     if (p.textContent.includes('Think of your votes as an investment.')) p.textContent = p.textContent.replace('Think of your votes as an investment.', 'Your votes are investments. As more votes change the ratings, a past pick can improve your score if the crowd moves toward it, or can also lower it if the crowd moves away.');

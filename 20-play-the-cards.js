@@ -735,6 +735,15 @@
         note.textContent = message; menuOpen(true);
     }
 
+    function todayBoardNote(container, view) {
+        if (view !== 'daily-today') return;
+        container.querySelectorAll('p.note').forEach(function (note) {
+            if (note.textContent.startsWith('Counts votes from ') || note.textContent.trim() === 'No dated votes yet.') {
+                note.textContent = 'Counts today’s Daily 10 votes.';
+            }
+        });
+    }
+
     if (mode === 'board') {
         if (query.get('c')) {
             if (staticClient) staticClient.contender(query.get('c')).then(function (html) { game.innerHTML = html; boardMath(game); });
@@ -746,7 +755,7 @@
             game.querySelectorAll('[data-board]').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.board === (which === 'person' || which === 'group' ? 'all' : which)); });
             if (showContenders.stop) showContenders.stop();
             if (staticClient) showContenders.stop = staticClient.board(contenderBox, false, which, boardMath);
-            else { var request = ++contenderRequest; get('/leaderboard?board=' + which).then(function (html) { if (request === contenderRequest) { contenderBox.innerHTML = html; boardMath(contenderBox); } }); }
+            else { var request = ++contenderRequest; get('/leaderboard?board=' + which).then(function (html) { if (request === contenderRequest) { contenderBox.innerHTML = html; todayBoardNote(contenderBox, which); boardMath(contenderBox); } }); }
         }
         function contenderView() { return query.get('board') === 'daily-today' ? 'daily-today' : ['person', 'group'].includes(query.get('kind')) ? query.get('kind') : 'all'; }
         game.querySelectorAll('[data-board]').forEach(function (b) { b.addEventListener('click', function () { query.set('board', b.dataset.board); query.delete('kind'); history.pushState(null, '', '?' + query); showContenders(b.dataset.board); }); });
@@ -774,7 +783,7 @@
                 return;
             }
             get('/players?board=' + which + '&page=' + encodeURIComponent(query.get('page') || '1') + '&day=' + encodeURIComponent(query.get('day') || ''))
-                .then(function (html) { if (request === boardRequest) { box.innerHTML = html; boardMath(box); } },
+                .then(function (html) { if (request === boardRequest) { box.innerHTML = html; todayBoardNote(box, which); boardMath(box); } },
                       function () { if (request === boardRequest) box.innerHTML = offline(); });
         };
         game.querySelectorAll('[data-board]').forEach(function (b) { b.addEventListener('click', function () { query.set('board', b.dataset.board); query.delete('page'); history.pushState(null, '', '?' + query); showBoard(b.dataset.board); }); });
