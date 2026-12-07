@@ -1176,7 +1176,11 @@
                 if (navigator.onLine === false) note.textContent = "You're offline, and this page has no saved cards. Reconnect and reload.";
                 else if (mode === 'pair') sayDay(note, 'This link doesn’t lead to a matchup. Try Random or {title-mid|the latest Daily 10}.', latest);
                 else if (day && day !== latest) sayDay(note, '{title|That day’s Daily 10} isn’t available. Try Random or {title-mid|the latest Daily 10}.', [day, latest]);
-                else note.textContent = 'The Daily 10 didn’t load. Reload the page to try again.';
+                else {
+                    note.textContent = 'The Daily 10 didn’t load. Reload the page to try again.';
+                    window.eupoiiaDailyLoadFailures = (window.eupoiiaDailyLoadFailures || 0) + 1;
+                    window.dispatchEvent(new Event('eupoiia-daily-load-error'));
+                }
                 deck.replaceChildren(note);
             });
         }

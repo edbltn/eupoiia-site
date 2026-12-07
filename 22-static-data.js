@@ -153,11 +153,21 @@
                 // A day the bundle predates is listed only in the published manifest: wait for it, don't give up.
                 var first = (file(source, kind, day) || source.base === base) ? from(source, kind, day)
                     : published().then(function (fresh) { return from(fresh, kind, day, 8000); });
-                return first.catch(function () {
+                function fallback(error) {
                     if (kind.slice(0, 5) === 'deck_' && arm(source)) throw new Error('assigned deck unavailable');
                     if (bootstrap) return from({ manifest: bootstrap.manifest, base: fallback }, kind, day);
-                    throw new Error('snapshot unavailable');
-                });
+                    throw error;
+                }
+                function retryDaily(attempt) {
+                    if (attempt >= 3) return fallback(new Error('snapshot unavailable'));
+                    return new Promise(function (resolve) { setTimeout(resolve, attempt ? 500 * Math.pow(2, attempt - 1) : 0); })
+                        .then(function () { return read(base + 'manifest.json', 8000); })
+                        .then(function (manifest) {
+                            current = { manifest: manifest, base: base }; noteArm();
+                            return from(current, kind, day, 8000);
+                        }).catch(function () { return retryDaily(attempt + 1); });
+                }
+                return first.catch(function (error) { return kind === 'daily' ? retryDaily(0) : fallback(error); });
             });
         }
         function queue() { if (!memoryOnly) pendingMemory = stored(QUEUE, pendingMemory); return pendingMemory; }

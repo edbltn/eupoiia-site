@@ -212,6 +212,15 @@
             plan(true);
         } catch (e) {}
     }
+    var dailyFailuresSent = 0;
+    function dailyLoadFailure() {
+        while (dailyFailuresSent < (window.eupoiiaDailyLoadFailures || 0)) {
+            dailyFailuresSent++;
+            log('daily_load_error', { id: randomId(), shown: performance.now(), mode: 'daily10' }, { pv: pageVersion });
+        }
+    }
+    window.addEventListener('eupoiia-daily-load-error', dailyLoadFailure);
+    dailyLoadFailure();
     window.addEventListener('eupoiia-experiment', assigned);
     assigned();
     document.addEventListener('visibilitychange', function () {
