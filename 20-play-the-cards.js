@@ -735,15 +735,23 @@
         note.textContent = message; menuOpen(true);
     }
 
-    if (mode === 'board') {  // the People & groups table, or one contender's matches (?c=<id>)
-        if (staticClient) {
-            if (query.get('c')) staticClient.contender(query.get('c')).then(function (html) { game.innerHTML = html; boardMath(game); });
-            else staticClient.board(game, false, ['person','group'].includes(query.get('kind')) ? query.get('kind') : 'all', boardMath);
+    if (mode === 'board') {
+        if (query.get('c')) {
+            if (staticClient) staticClient.contender(query.get('c')).then(function (html) { game.innerHTML = html; boardMath(game); });
+            else get('/contender?c=' + encodeURIComponent(query.get('c'))).then(function (html) { game.innerHTML = html; boardMath(game); }, function () { game.innerHTML = offline(); });
             return;
         }
-        get(query.get('c') ? '/contender?c=' + encodeURIComponent(query.get('c')) : '/leaderboard?page=' + encodeURIComponent(query.get('page') || '1'))
-            .then(function (html) { game.innerHTML = html; boardMath(game); }, function () { game.innerHTML = offline(); });
-        return;
+        var contenderBox = game.querySelector('.board-box'), contenderRequest = 0;
+        function showContenders(which) {
+            game.querySelectorAll('[data-board]').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.board === (which === 'person' || which === 'group' ? 'all' : which)); });
+            if (showContenders.stop) showContenders.stop();
+            if (staticClient) showContenders.stop = staticClient.board(contenderBox, false, which, boardMath);
+            else { var request = ++contenderRequest; get('/leaderboard?board=' + which).then(function (html) { if (request === contenderRequest) { contenderBox.innerHTML = html; boardMath(contenderBox); } }); }
+        }
+        function contenderView() { return query.get('board') === 'daily-today' ? 'daily-today' : ['person', 'group'].includes(query.get('kind')) ? query.get('kind') : 'all'; }
+        game.querySelectorAll('[data-board]').forEach(function (b) { b.addEventListener('click', function () { query.set('board', b.dataset.board); query.delete('kind'); history.pushState(null, '', '?' + query); showContenders(b.dataset.board); }); });
+        window.addEventListener('popstate', function () { query = new URLSearchParams(location.search); showContenders(contenderView()); });
+        showContenders(contenderView()); return;
     }
     if (mode === 'result') {  // Legacy static result pages now open the Daily 10 with the shared overlay.
         var legacy = new URL(home + 'daily-10/', location.href);
@@ -770,9 +778,9 @@
                       function () { if (request === boardRequest) box.innerHTML = offline(); });
         };
         game.querySelectorAll('[data-board]').forEach(function (b) { b.addEventListener('click', function () { query.set('board', b.dataset.board); query.delete('page'); history.pushState(null, '', '?' + query); showBoard(b.dataset.board); }); });
-        window.addEventListener('popstate', function () { query = new URLSearchParams(location.search); showBoard(query.get('board') === 'all' ? 'all' : 'today'); });
-        if (staticClient) showBoard(query.get('board') === 'all' ? 'all' : 'today');
-        else authenticated.then(function () { showBoard(query.get('board') === 'all' ? 'all' : 'today'); });
+        window.addEventListener('popstate', function () { query = new URLSearchParams(location.search); showBoard(['all', 'random', 'daily-today'].includes(query.get('board')) ? query.get('board') : 'today'); });
+        if (staticClient) showBoard(['all', 'random', 'daily-today'].includes(query.get('board')) ? query.get('board') : 'today');
+        else authenticated.then(function () { showBoard(['all', 'random', 'daily-today'].includes(query.get('board')) ? query.get('board') : 'today'); });
         return;
     }
 

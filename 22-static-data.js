@@ -560,7 +560,7 @@
                 html += '</td>' + (players ? (votesColumn ? '<td class="num">' + Number(row.n) + '</td>' : '') + '<td class="num wide">' + (row.foresight == null ? '—' : Math.round(row.foresight)) + '</td>' : '<td class="num">' + Math.round(row.rating) + '</td><td class="num">' + row.wins + '–' + row.ties + '–' + row.losses + '</td><td class="num">' + row.votes + '</td>') + '</tr>';
             });
             if (!shown.length) html += '<tr><td colspan="' + (players ? (votesColumn ? 4 : 3) : 5) + '">' + (searching ? 'No matching names.'
-                : !players ? 'No votes yet.' : view === 'today' ? "No players have 5 votes in the Daily 10 yet." : 'No players have 5 votes yet.') + '</td></tr>';
+                : !players ? 'No votes yet.' : (view === 'today' || view === 'daily-today') ? "No players have 5 votes in the Daily 10 yet." : 'No players have 5 votes yet.') + '</td></tr>';
             html += '</tbody></table>';
             if (all > limit) html += '<nav class="pagination" aria-label="Leaderboard pages"><button type="button" data-static-page="' + Math.max(1, page - 1) + '"' + (page <= 1 ? ' disabled' : '') + '>Previous</button><span>Page ' + page + ' of ' + Math.ceil(all / limit) + '</span><button type="button" data-static-page="' + (page + 1) + '"' + (page * limit >= all ? ' disabled' : '') + '>Next</button></nav>';
             mount.innerHTML = html + (players ? '<p class="note">Players appear after 5 votes.</p>' : '');
@@ -577,7 +577,7 @@
                 });
                 if (!body.querySelector('tr')) {
                     var row = document.createElement('tr'), cell = document.createElement('td');
-                    cell.colSpan = 4; cell.textContent = view === 'today' ? 'No players have 5 votes in the Daily 10 yet.' : 'No players have 5 votes yet.';
+                    cell.colSpan = 4; cell.textContent = (view === 'today' || view === 'daily-today') ? 'No players have 5 votes in the Daily 10 yet.' : 'No players have 5 votes yet.';
                     row.appendChild(cell); body.appendChild(row);
                 }
             });
@@ -595,15 +595,16 @@
                     table.innerHTML = players ? visiblePlayerHtml(part.html, view) : part.html;
                     table.querySelectorAll('.score-method,.pagination').forEach(function (e) { e.remove(); });
                 }
-                explanation.innerHTML = part.explanation_html;
+                var modeKey = players ? (view === 'random' ? 'infinite' : view === 'all' ? null : 'daily') : view === 'daily-today' ? 'daily' : null;
+                explanation.innerHTML = (modeKey ? '<p class="note">' + (top.mode_first && top.mode_first[modeKey] ? 'Counts votes from ' + escape(top.mode_first[modeKey]) + '.' : 'No dated votes yet.') + '</p>' : '') + part.explanation_html;
                 // Public snapshots can still carry the older wording until the next API release.
                 if (players) explanation.querySelectorAll('p').forEach(function (p) {
                     if (p.textContent.includes('Think of your votes as an investment.')) p.textContent = p.textContent.replace('Think of your votes as an investment.', 'Your votes are investments. As more votes change the ratings, a past pick can improve your score if the crowd moves toward it, or can also lower it if the crowd moves away.');
                 });
                 math(explanation);
-                return data(players ? 'players_' + view : 'contenders').then(function (full) {
+                return data(players ? 'players_' + view : view === 'daily-today' ? 'contenders_daily-today' : 'contenders').then(function (full) {
                     if (!alive) return;
-                    rows = players ? visiblePlayers(full.rows) : view === 'all' ? full.rows : full.rows.filter(function (row) { return row.kind === view; });
+                    rows = players ? visiblePlayers(full.rows) : ['all', 'daily-today'].includes(view) ? full.rows : full.rows.filter(function (row) { return row.kind === view; });
                     if (search) { if (boardUpdate) boardUpdate(); return; }
                     function render(filtered, state) { if (alive) rowsTable(filtered, players, table, state && state.page || 1, view, !!(state && state.query)); }
                     search = window.eupoiiaSearch(control, { rows: rows, render: render });
