@@ -4,6 +4,16 @@
     function stored(key, fallback) { try { return JSON.parse(localStorage.getItem(key)) || fallback; } catch (e) { return fallback; } }
     function keep(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch (e) { return false; } }
     function key(a, b) { return [a, b].sort().join('-'); }
+    function mergeDaily(server, published, saved) {
+        if (server) return server;
+        if (!published) return null;
+        if (!saved || !saved.pairs || saved.pairs.length !== published.length) return published;
+        var handled = new Set((saved.voted || []).concat(saved.skipped || []));
+        return published.map(function (pair, i) {
+            var old = saved.pairs[i];
+            return old && handled.has(key(old[0], old[1])) ? old : pair;
+        });
+    }
     function nyDay() {
         var parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
         var date = {}; parts.forEach(function (part) { date[part.type] = part.value; });
@@ -360,9 +370,10 @@
                     own.done = Math.max(own.done || 0,own.voted.length);
                 }
                 selectedSeed = own.done > 0 && own.seed ? own.seed : seed || own.seed || value.bank[Math.floor(Math.random() * value.bank.length)] || 'legacy';
-                var pairs = value.orders[selectedSeed] || (own.seed === selectedSeed && own.pairs) || (saved.seed === selectedSeed && saved.pairs) ||
-                    (serverDaily && serverDaily.seed === selectedSeed && serverDaily.pairs) ||
+                var serverPairs = serverDaily && serverDaily.seed === selectedSeed && serverDaily.pairs;
+                var publishedPairs = value.orders[selectedSeed] ||
                     (serverDaily && serverDaily.requested && serverDaily.requested.seed === selectedSeed && serverDaily.requested.pairs);
+                var pairs = mergeDaily(serverPairs, publishedPairs, saved.seed === selectedSeed ? saved : null);
                 if (!pairs) throw new Error('unknown seed');
                 dailyState = { day: day, seed: selectedSeed, voted: own.seed === selectedSeed ? own.voted || [] : [], skipped: own.skipped || [], done: own.seed === selectedSeed ? own.done || 0 : 0,
                     finished: own.seed === selectedSeed && own.finished, result_html: own.seed === selectedSeed ? own.result_html : null, pairs:pairs };
@@ -634,5 +645,5 @@
         return { ready: ready, data: data, load: load, choose: choose, identity: identity, shared: shared, board: board, contender: contender,
             state: dayState, rememberDaily:rememberDaily, localDaily:localDaily, pendingDaily:pendingDaily, again: again, more: function () { return !!nextSet(); }, fillPool: fillPool, flush: flush };
     }
-    window.eupoiiaStatic = { create: create, today: nyDay };
+    window.eupoiiaStatic = { create: create, today: nyDay, mergeDaily: mergeDaily };
 })();
