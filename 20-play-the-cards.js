@@ -1162,7 +1162,8 @@
                         startedNotice();
                     }
                     showProgress(current.done);
-                    if (!sharedActive && mode === 'daily') {
+                    // Keep the old-domain recovery page reloadable and safe for sign-in returns.
+                    if (!sharedActive && mode === 'daily' && location.pathname !== home + 'stay/') {
                         query.delete('p'); query.delete('daily'); query.set('d',day); query.set('seed',seed);
                         history.replaceState(null,'',home+'daily-10/?'+query+location.hash);
                     }
