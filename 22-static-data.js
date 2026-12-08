@@ -630,7 +630,7 @@
                         if (fresh) rows = visiblePlayers(fresh);
                         search.setRows(rows);
                         var personal = players && personalScores && personalScores[view];
-                        note.textContent = personal ? 'Your current score: ' + Number(personal.foresight).toFixed(2) + ' (' + personal.n + ' votes). Rankings and table scores update separately.' : '';
+                        note.textContent = personal ? 'Your current score: ' + Number(personal.foresight).toFixed(2) + ' (' + personal.n + (personal.n === 1 ? ' vote' : ' votes') + '). Rankings and table scores update separately.' : '';
                     };
                     boardUpdate();
                 });
