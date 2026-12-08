@@ -31,7 +31,8 @@
         var pool = [], poolCards = {}, poolLoaded = false, movedFor = null, poolChecked = Date.now(), template = '', selectedDay = '', selectedSeed = '', sharedPair = false;
         var startDraw = Math.random();  // one shard per visit, independent of other visitors
         var seen = new Set(), paused = false, flushing = false, timer = null, meContext = {}, playerBoards = null;
-        var QUEUE = 'eupoiia-vote-queue-v1', attempts = 0, boardUpdate = null;
+        var personalScores = null;
+        var QUEUE = 'eupoiia-vote-queue-v1', attempts = 0, boardUpdate = null, playersOpen = false;
         var ledger = window.eupoiiaDailyResult;
         function ledgerKey(day, originalScope) { return 'eupoiia-daily-' + day + '-' + (originalScope || scope()) + '-ledger'; }
         function rememberDaily(card, op, answer) {
@@ -218,6 +219,9 @@
                         if (item.form.kind === 'daily') updateLedger(item,answer); remove(item.op); attempts = 0;
                         if (version === identityVersion && (!item.owner || (owner && item.owner === owner.handle))) {
                             if (answer.daily) setDaily(answer.daily);
+                            if (answer.status === 'saved' && item.form.choice !== 'skip') {
+                                try { localStorage.setItem('eupoiia-score-changed', String(Date.now()) + '-' + item.op); } catch (e) {}
+                            }
                             options.saved(answer, item);
                         } else options.refresh();
                     } else if (answer.reason === 'auth_required' || answer.reason === 'account_changed') {
@@ -263,7 +267,7 @@
             owner = me.player || null; if (changed) { identityVersion++; if (options.identityChanged) options.identityChanged(); }
             keep('eupoiia-public-account-v1', { player: owner, credential: stamp }); paused = false;
             if (changed) { seen = new Set(stored(seenKey(), [])); restorePool(); poolLoaded = false; serverDaily = null; dailyState = null; playerBoards = null; }
-            meContext = me; playerBoards = me.player_boards || playerBoards;
+            meContext = me; playerBoards = me.player_boards || playerBoards; personalScores = me.personal_scores || null;
             serverDaily = me.daily || null;
             if (owner) saveQueue(queue().map(function (item) { if (!item.owner && item.credential && item.credential === stamp) item.owner = owner.handle; return item; }));
             (me.voted || []).forEach(function (pair) { seen.add(pair); });
@@ -595,6 +599,7 @@
             return template.innerHTML;
         }
         function board(container, players, view, math) {
+            playersOpen = players;
             var alive = true, search, table = document.createElement('div'), control = document.createElement('div'), explanation = document.createElement('div'), note = document.createElement('p');
             table.innerHTML = players ? visiblePlayerHtml(container.innerHTML, view) : container.innerHTML; note.className = 'score-explainer note';
             container.replaceChildren(control, table, note, explanation);
@@ -624,7 +629,8 @@
                         var fresh = players && playerBoards && playerBoards[view];
                         if (fresh) rows = visiblePlayers(fresh);
                         search.setRows(rows);
-                        note.textContent = players && owner ? owner.name + "'s votes are recalculated using current Elo ratings. Their score can change as those ratings change." : '';
+                        var personal = players && personalScores && personalScores[view];
+                        note.textContent = personal ? 'Your current score: ' + Number(personal.foresight).toFixed(2) + ' (' + personal.n + ' votes). Rankings and table scores update separately.' : '';
                     };
                     boardUpdate();
                 });
@@ -641,7 +647,7 @@
             return catalog(qid).then(function (row) { return row && row.detail_html || '<p class="note">There is no such contender.</p>'; });
         }
         window.addEventListener('online', function () { paused = false; timer = null; flush(); });
-        window.addEventListener('storage', function (event) { if (event.key === QUEUE) flush(); });
+        window.addEventListener('storage', function (event) { if (event.key === QUEUE) flush(); if (event.key === 'eupoiia-score-changed' && playersOpen) options.refresh(); });
         return { ready: ready, data: data, load: load, choose: choose, identity: identity, shared: shared, board: board, contender: contender,
             state: dayState, rememberDaily:rememberDaily, localDaily:localDaily, pendingDaily:pendingDaily, again: again, more: function () { return !!nextSet(); }, fillPool: fillPool, flush: flush };
     }
