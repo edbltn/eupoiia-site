@@ -643,8 +643,18 @@
             }).catch(function () {});
             return function () { alive = false; if (search) search.destroy(); };
         }
+        // A contender's match-ups name each opponent as the leaderboard does, so the same preview opens there.
+        function opponents(html) {
+            var page = document.createElement('template'); page.innerHTML = html;
+            page.content.querySelectorAll('.history td > a[href^="?c="]').forEach(function (link) {
+                var name = document.createElement('template');
+                name.innerHTML = rowName({ qid: new URLSearchParams(link.getAttribute('href')).get('c'), name: link.textContent });
+                link.replaceWith(name.content);
+            });
+            return page.innerHTML;
+        }
         function contender(qid) {
-            return catalog(qid).then(function (row) { return row && row.detail_html || '<p class="note">There is no such contender.</p>'; });
+            return catalog(qid).then(function (row) { return row && row.detail_html ? opponents(row.detail_html) : '<p class="note">There is no such contender.</p>'; });
         }
         window.addEventListener('online', function () { paused = false; timer = null; flush(); });
         window.addEventListener('storage', function (event) { if (event.key === QUEUE) flush(); if (event.key === 'eupoiia-score-changed' && playersOpen) options.refresh(); });

@@ -1,6 +1,7 @@
 // Shared popovers for header and card info buttons and leaderboard name links. Mouse hover and keyboard focus
 // preview them; buttons pin on click, while phone board names navigate directly.
 // Escape or a click outside closes the preview. A lazy box is filled on first open from eupoiiaPopover.provide.
+// In a table (a leaderboard, a contender's match-ups) the preview is the lead's first sentence and its source.
 (function () {
     'use strict';
     var current = null, attached = new WeakSet(), nextId = 0;
@@ -58,6 +59,29 @@
         });
     }
 
+    // Where the lead's first sentence ends. A stop doesn't count inside brackets ("[O.S. 5 March]"), after an initial, a
+    // dotted or listed abbreviation ("S.A.", "Dr."), a one or two digit number ("1."), or so early that it can't be a sentence ("1. FC Köln"). When in doubt
+    // the text runs on, so the preview never breaks off in the middle of a name or a date.
+    var ABBREVIATIONS = 'mr mrs ms dr st jr sr prof mt ft fr gen col sen rep gov lt sgt capt rev hon vs etc ca no inc ltd co corp pp pl bros'.split(' ');
+    function firstSentence(text) {
+        var stop = /([.!?]["')\]”]*)\s+(?=[A-Z"“(])/g, found;
+        while ((found = stop.exec(text))) {
+            var sentence = text.slice(0, found.index + found[1].length);
+            if (sentence.split(/[(\[]/).length > sentence.split(/[)\]]/).length || sentence.length < 25) continue;
+            var word = text.slice(0, found.index + 1).replace(/[.!?]+$/, '').split(/[\s(\[]/).pop().toLowerCase();
+            if (found[1][0] === '.' && (/^\p{L}$/u.test(word) || /^\d{1,2}$/.test(word) || word.indexOf('.') >= 0 || ABBREVIATIONS.indexOf(word) >= 0)) continue;
+            return sentence;
+        }
+        return text;
+    }
+    function shorten(box) {
+        var lead = box.closest('.board') && box.querySelector('.info-main p');
+        if (!lead || !/[.!?]["')\]”]*$/.test(lead.textContent.trim())) return;  // a broken stored lead is shown whole
+        while (lead.nextSibling) lead.nextSibling.remove();
+        var text = firstSentence(lead.textContent);
+        if (text !== lead.textContent) lead.textContent = text;
+    }
+
     function attach(button) {
         var box = boxOf(button);
         if (!box || attached.has(button)) return;
@@ -86,7 +110,7 @@
             var provide = window.eupoiiaPopover.provide, got = provide ? provide(button) : null;
             box.removeAttribute('data-lazy');
             Promise.resolve(got).then(function (html) {
-                if (html) { box.innerHTML = html; draw(box); }
+                if (html) { box.innerHTML = html; shorten(box); draw(box); }
                 else box.textContent = 'There is no summary here. Open the name for its matches.';
                 place(button, box);
             }, function () { box.textContent = 'The summary could not be loaded. Try again in a moment.'; filled = false; box.setAttribute('data-lazy', ''); });
@@ -99,7 +123,7 @@
             // The box is placed once, as it opens. Hover, focus and a click each render again, and placing it again each time
             // moved it whenever anything it is placed against had changed in between (a scrollbar shrinking the page, the card
             // narrowing): it jumped as it was pinned. It is placed again only when the page is resized or its text arrives.
-            if (open) { current = self; fill(); draw(box); if (opening) place(button, box); } else if (current === self) current = null;
+            if (open) { current = self; fill(); shorten(box); draw(box); if (opening) place(button, box); } else if (current === self) current = null;
         }
         function close() { pinned = false; dismissed = true; hovered = false; render(); }
         function enter(e) { if (!activeTrigger() || e.pointerType !== 'mouse' || box.hidden && e.currentTarget === box) return; clearTimeout(leaving); hovered = true; if (e.currentTarget === button) dismissed = false; render(); }
