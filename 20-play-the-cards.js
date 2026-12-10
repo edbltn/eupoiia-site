@@ -1328,9 +1328,13 @@
             return element.scrollHeight - element.clientHeight - Math.max(0, element.scrollTop) <= 2;
         });
     }
+    // A closed card that fits the screen drags from wherever the page is scrolled, up to skip as much as sideways to vote.
+    // One opened to read more, or taller than the screen, first has to be read down to its bottom.
+    function opened(card) { return !!card.querySelector('details[open]'); }
     function mayDrag(card) {
         var view = visibleViewport(), bottom = card.getBoundingClientRect().bottom;
-        return bottom >= view.top && bottom <= view.bottom + 2 && contentAtEnd(card);
+        var fits = !opened(card) && card.offsetHeight <= view.height;
+        return (fits || bottom >= view.top && bottom <= view.bottom + 2) && contentAtEnd(card);
     }
     function sizeCard(card) {
         card.classList.toggle('scrollable', card.offsetHeight > visibleViewport().height - 32);
@@ -1394,9 +1398,10 @@
         return '';
     }
     function readingText(target) {
-        // A vertical pan in the prose is always reading, even after the card is armed.
+        // On an opened card a vertical pan in the prose is always reading, even after the card is armed.
         // Picture and control surfaces remain available for the intentional swipe-up shortcut.
-        return !!target.closest('h3, .gist, .intro');
+        var card = target.closest('.card');
+        return !!card && opened(card) && !!target.closest('h3, .gist, .intro');
     }
     var tapPick = null, lastCardScroll = 0;
     function tapSurface(target) {
@@ -1446,11 +1451,16 @@
         if (tapPick && event.pointerId === tapPick.id && Math.hypot(event.clientX-tapPick.x,event.clientY-tapPick.y)>8) tapPick.moved=true;
         if (drag && event.pointerId === drag.id) moveDrag(event.clientX, event.clientY);
     });
-    // Native vertical scrolling stays available until an eligible left/right/up gesture is chosen.
-    // Safari needs a non-passive touch listener to cancel an upward page pan before it takes ownership.
+    // Native vertical scrolling stays available for a downward pan and wherever the card may not be dragged.
+    // A browser decides to pan on the first moves, before the 10 px that settle the gesture, so an upward press that
+    // can still become a skip or a vote holds the page from its first move; this needs a non-passive touch listener.
+    function mayClaim(d) {
+        if (d.state !== 'pending') return d.state === 'dragging';
+        return d.eligible && d.dy < 0 && !(d.reading && -d.dy >= Math.abs(d.dx));
+    }
     deck.addEventListener('touchmove', function (event) {
         if (drag && event.touches.length === 1) moveDrag(event.touches[0].clientX, event.touches[0].clientY);
-        if (drag && drag.state === 'dragging' && event.cancelable) event.preventDefault();
+        if (drag && mayClaim(drag) && event.cancelable) event.preventDefault();
     }, { passive: false });
     function release(event) {
         if (tapPick && event.pointerId === tapPick.id) {

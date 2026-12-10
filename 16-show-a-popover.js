@@ -37,6 +37,10 @@
         var line = (button.closest('.name-line, td') || button).getBoundingClientRect(), at = button.getBoundingClientRect();
         var low = Math.max(frame.left, 0) + 6, high = Math.min(frame.right, document.documentElement.clientWidth) - 6;
         var width = Math.min(352, high - low);
+        if (box.classList.contains('footnote')) {  // a footnote's box is as wide as its sentence, up to the same limit
+            box.style.width = 'max-content';
+            width = Math.min(width, Math.ceil(box.getBoundingClientRect().width));
+        }
         box.style.width = width + 'px';
         box.style.maxHeight = ''; uncut(box);
         var left = Math.min(Math.max(at.left + at.width / 2 - width / 2, low), high - width);
