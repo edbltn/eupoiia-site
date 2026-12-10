@@ -6,8 +6,9 @@
 // - daily: the Daily 10, the same cards with a progress bar, then the result in a modal.
 // - pair: a shared card first, then the Daily 10 it came from, or infinite mode.
 // - board, players, result: the tables, and a shared Daily 10 result.
-// Players sign in with email or Bluesky. A signed-out voter is on the leaderboard under a funny name; signing in
-// lets them pick a username (required for email, optional for Bluesky, which shows its @handle without one).
+// Players sign in with email, Bluesky or Manifold. A signed-out voter is on the leaderboard under a funny name;
+// signing in lets them pick a username (required for email and Manifold, optional for Bluesky, which shows its
+// @handle without one). Manifold has no OAuth: the visitor puts a one-time code in their Manifold bio.
 // The first-party sign-in cookie stays out of public snapshots and
 // persistent vote queues. Static pages send credentials in form bodies; older pages retain their headers.
 // A signed-out tab has a per-tab id so its eligible votes can join the account when it signs in.
@@ -210,7 +211,7 @@
     var accountToggle = document.getElementById('account-toggle');
     var accountIcon = accountToggle && accountToggle.querySelector('svg') ? accountToggle.querySelector('svg').cloneNode(true) : null;
     var returningToAccount = !!new URLSearchParams(location.hash.slice(1)).get('email') || (!!query.get('login') && query.get('login') !== 'failed');
-    var authState = returningToAccount ? 'redirect' : 'idle', currentPlayer = null, signInProviders = [], emailForm, nameForm, inboxBox, failedSignIn;
+    var authState = returningToAccount ? 'redirect' : 'idle', currentPlayer = null, signInProviders = [], emailForm, nameForm, inboxBox, failedSignIn, manifoldForm;
     var returnModal = null, deferredAuthResult = false, authEpoch = 0, accountRequest = 0, dismissedName = false;
     // A signed-out tab that has voted: {name: its funny name, votes}. The name is kept for this tab so it can be
     // suggested as a username right after signing in.
@@ -288,6 +289,7 @@
         if (boardInvite) boardInvite.hidden = !!currentPlayer || authState !== 'idle' || !(guest && guest.name) || !signInProviders.length;
         if (account) account.hidden = !currentPlayer || authState === 'name';
         if (emailForm) emailForm.hidden = authState !== 'email';
+        if (manifoldForm) manifoldForm.hidden = authState !== 'manifold';
         if (nameForm) nameForm.hidden = authState !== 'name';
         if (inboxBox) inboxBox.hidden = authState !== 'inbox';
         if (failedSignIn) failedSignIn.hidden = authState !== 'error';
@@ -376,6 +378,75 @@
             });
         }
         state('email'); menuOpen(true); emailForm.querySelector('input').focus();
+    }
+    // Sign in with Manifold: a one-time code for the visitor's Manifold bio, then the service reads the public profile.
+    // The code and its secret state are kept for this tab (10 minutes), so a trip to Manifold and back keeps them.
+    function manifoldCode(fresh) {
+        var kept = null;
+        try { kept = JSON.parse(sessionStorage.getItem('cgi_manifold') || 'null'); } catch (e) {}
+        if (!fresh && kept && kept.state && Date.now() - kept.at < 9 * 60 * 1000) return Promise.resolve(kept);
+        var back = new URL(location.href); back.searchParams.delete('login'); back.hash = '';
+        return send('/auth/manifold/start', { method: 'POST', body: new URLSearchParams({ session: tab, return: back.href }) })
+            .then(function (response) { if (!response.ok) throw new Error('manifold'); return response.json(); })
+            .then(function (answer) {
+                var begun = { state: answer.state, code: answer.code, profile: answer.profile, at: Date.now() };
+                try { sessionStorage.setItem('cgi_manifold', JSON.stringify(begun)); } catch (e) {}
+                return begun;
+            });
+    }
+    function manifoldSignIn(fresh) {
+        if (!signInProviders.some(function (p) { return p.name === 'manifold'; }) || !accountPanel) return;
+        hideResultForSignIn();
+        var epoch = ++authEpoch;
+        if (!manifoldForm) {
+            manifoldForm = document.createElement('form'); manifoldForm.className = 'email-sign-in-form manifold-sign-in-form'; manifoldForm.noValidate = true;
+            formNote(manifoldForm, 'Add this code anywhere in your Manifold bio:').className = 'form-lead';
+            var shown = document.createElement('p'); shown.className = 'form-lead manifold-code';
+            var code = document.createElement('code'); shown.append(code); manifoldForm.append(shown);
+            var copy = formButton('Copy code', function () {
+                if (navigator.clipboard && code.textContent) navigator.clipboard.writeText(code.textContent).then(function () { status.textContent = 'Copied.'; }, function () {});
+            });
+            var profile = document.createElement('a'); profile.className = 'btn sign-in-button manifold-profile';
+            profile.target = '_blank'; profile.rel = 'noopener noreferrer'; profile.textContent = 'Open Manifold profile';
+            manifoldForm.append(copy, profile);
+            var input = formField(manifoldForm, 'Your Manifold username', 'signin-manifold', 'text', 80);
+            input.name = 'username'; input.autocomplete = 'username'; input.autocapitalize = 'none'; input.spellcheck = false;
+            input.setAttribute('autocorrect', 'off');
+            formNote(manifoldForm, "Then press Check. Use only a code this page shows you, and take it out of your bio afterwards. We never ask for your Manifold password or API key.");
+            var submit = formButton('Check', null, 'submit');
+            var status = document.createElement('p'); status.className = 'field-status'; status.setAttribute('role', 'status');
+            manifoldForm.append(submit, formButton('Cancel', function () { cancelSignIn(); }), status);
+            signInRow.insertAdjacentElement('afterend', manifoldForm);
+            manifoldForm.addEventListener('submit', function (event) {
+                event.preventDefault();
+                var begun = manifoldForm.begun; if (!begun) return;
+                var mine = ++authEpoch; submit.disabled = true; status.textContent = 'Checking…';
+                send('/auth/manifold/check', { method: 'POST', body: new URLSearchParams({ state: begun.state, username: input.value, session: tab }) })
+                    .then(function (response) { return response.json().then(function (answer) { return { ok: response.ok, answer: answer }; }, function () { return { ok: false, answer: {} }; }); })
+                    .then(function (checked) {
+                        if (mine !== authEpoch) return;
+                        if (checked.ok && checked.answer.code) {
+                            status.textContent = 'Signing in…';
+                            try { sessionStorage.removeItem('cgi_manifold'); } catch (e) {}
+                            return exchangeCode(checked.answer.code).then(function () { location.reload(); });
+                        }
+                        status.textContent = checked.answer.message || "That didn't work. Try again.";
+                        if (checked.answer.status === 'expired') manifoldSignIn(true);
+                    })
+                    .catch(function () { if (mine === authEpoch) status.textContent = "That didn't work. Try again."; })
+                    .finally(function () { submit.disabled = false; });
+            });
+        }
+        var codeLine = manifoldForm.querySelector('.manifold-code code'), note = manifoldForm.querySelector('[role="status"]');
+        if (fresh !== true) note.textContent = '';
+        codeLine.textContent = '…'; manifoldForm.begun = null;
+        state('manifold'); menuOpen(true);
+        manifoldCode(fresh === true).then(function (begun) {
+            if (epoch !== authEpoch && authState !== 'manifold') return;
+            manifoldForm.begun = begun; codeLine.textContent = begun.code;
+            manifoldForm.querySelector('.manifold-profile').href = 'https://manifold.markets/profile';
+            manifoldForm.querySelector('input').focus();
+        }, function () { note.textContent = "Manifold sign-in isn't available right now. Try again."; });
     }
     // One username form, three uses. 'required': an email account's first (the only other way out is to sign out);
     // 'offer': a new Bluesky account's optional one; 'change': later, from the account panel.
@@ -472,7 +543,7 @@
         if (signInProviders.some(function (p) { return p.name === 'bluesky'; })) actions.append(blueskyButton(failedSignIn.dataset.provider === 'bluesky' ? 'Try Bluesky sign-in again' : 'Sign in with Bluesky'));
     }
     var accountConfirmed = 0, displayCacheKey = 'cgi-account-display-v1';
-    var defaultSignIn = [{name:'bluesky',label:'Bluesky'},{name:'email',label:'Email'}];
+    var defaultSignIn = [{name:'bluesky',label:'Bluesky'},{name:'email',label:'Email'}];  // Manifold waits for /me: MANIFOLD_SIGN_IN=off hides it
     function accountCredential(token) {
         return crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)).then(function (bytes) {
             return Array.from(new Uint8Array(bytes)).map(function (n) { return n.toString(16).padStart(2,'0'); }).join('');
@@ -553,6 +624,9 @@
                 else if (p.name === 'email') {
                     var button = formButton('Sign in with email', null); button.className = 'btn sign-in-button email-sign-in';
                     button.dataset.signIn = 'email'; signInRow.append(button);
+                } else if (p.name === 'manifold') {
+                    var manifold = formButton('Sign in with Manifold', null); manifold.className = 'btn sign-in-button manifold-sign-in';
+                    manifold.dataset.signIn = 'manifold'; signInRow.append(manifold);
                 } else if (p.name === 'x') {
                     var link = document.createElement('a'); link.className = 'sign-in-button'; link.href = signInLink('x'); link.textContent = 'Sign in with ' + p.label; signInRow.append(link);
                 }
@@ -649,7 +723,7 @@
     window.addEventListener('focus', function () { authenticated.then(function () { refreshAccount(true); }); });
     window.addEventListener('pageshow', function (event) { if (event.persisted && authState === 'redirect') { cancelSignIn(); refreshAccount(true); } });
     document.addEventListener('keydown', function (event) {
-        if (event.key === 'Escape' && ((accountMenu && accountMenu.classList.contains('is-open')) || ['email','name','inbox','error'].includes(authState))) {
+        if (event.key === 'Escape' && ((accountMenu && accountMenu.classList.contains('is-open')) || ['email','manifold','name','inbox','error'].includes(authState))) {
             event.preventDefault(); event.stopImmediatePropagation(); cancelSignIn();
         } else if (event.key === 'ArrowDown' && accountToggle && event.target === accountToggle) {
             event.preventDefault(); menuOpen(true, true);
@@ -673,6 +747,7 @@
                 if (accountPanel && accountPanel.getBoundingClientRect().top < 0) window.scrollTo({ top: 0, left: 0, behavior: 'instant' });  // the panel is under the header
             }
             else if (prompt.dataset.signIn === 'email') emailSignIn();
+            else if (prompt.dataset.signIn === 'manifold') manifoldSignIn();
             else if (prompt.dataset.signIn === 'bluesky') { hideResultForSignIn(); state('redirect'); location.href = signInLink('bluesky'); }
         }
     });
