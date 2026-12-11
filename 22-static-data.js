@@ -119,7 +119,7 @@
                 for (var i = 0; i < experiment.variants.length; i++) {
                     var one = experiment.variants[i];
                     upto += one.percent;
-                    if (place < upto) return { id: experiment.id, variant: one.name, files: one.files || {}, starts: one.deck_starts || [] };
+                    if (place < upto) return { id: experiment.id, variant: one.name, files: one.files || {}, starts: one.deck_starts || [], samplers: one.samplers || null };
                 }
             } catch (e) {}
             return null;
@@ -313,6 +313,22 @@
             var pending = new Set(queue().filter(pendingHere).map(function (item) { return key(item.form.a, item.form.b); }));
             return pool.filter(function (pair) { return pictured(pair,poolCards) && !seen.has(key(pair.a, pair.b)) && !pending.has(key(pair.a, pair.b)); });
         }
+        // A kept pair the service would now refuse is dropped before it is shown (12/11: a tab kept Random cards from an
+        // older build at the front of its saved deck through every reload, and each vote on them was refused): one drawn
+        // by a sampler this variant's published pool no longer uses (off today's graph), one naming a graph contender
+        // retired since, or one whose proof is within a day of its 7 (10-sign-the-pairs.py PROOF_AGE).
+        function stillPlayable(pair, source) {
+            var epoch = Number(String(pair.proof || '').split('.')[1]);
+            if (!(epoch > Date.now() / 1000 - 6 * 86400)) return false;
+            var mine = arm(source), samplers = mine ? mine.samplers : source.manifest.samplers, unplayable = source.manifest.unplayable || [];
+            if (!samplers) return true;  // a manifest written before 12/11 names none
+            return samplers.indexOf(String(pair.sv || '').split('/')[0]) >= 0 && unplayable.indexOf(pair.a) < 0 && unplayable.indexOf(pair.b) < 0;
+        }
+        function keepPlayable() {  // this browser's variant's pairs that the service would still take
+            if (!isPublished(current)) return;
+            var assigned = armName(current);
+            pool = pool.filter(function (pair) { return (pair.x || '') === assigned && stillPlayable(pair, current); });
+        }
         function restorePool() {
             var saved = stored(deckKey(), {});
             pool = saved.pairs || []; poolCards = saved.cards || {}; template = saved.template || '';
@@ -340,10 +356,7 @@
             // Assignment is only authoritative in the published manifest. Wait for its bounded
             // initial fetch even when a bundled or saved deck is immediately available.
             return primary.catch(function () { return null; }).then(function () {
-                if (isPublished(current)) {
-                    var assigned = armName(current);
-                    pool = pool.filter(function (pair) { return (pair.x || '') === assigned; });
-                }
+                keepPlayable();
                 return pool.length ? null : data('deck_start').catch(function () { return data('deck_first'); });
             }).then(function (value) {
                 if (!pool.length && value) { pool = shuffled(value.pairs); poolCards = value.cards || {}; template = value.template || pool[0] && pool[0].html || ''; }
@@ -353,7 +366,7 @@
                 var moved = want !== null && movedFor !== want && availablePool().some(function (pair) { return (pair.x || '') !== want; });
                 var replenish = availablePool().length < 3 || refresh || moved;
                 var replenished = replenish ? ((poolLoaded || refresh) ? read(base + 'manifest.json').then(function (m) { current = { manifest: m, base: base }; noteArm(); }).catch(function () {}) : Promise.resolve())
-                    .then(function () { poolChecked = Date.now(); movedFor = want; if (isPublished(current)) { var assigned = armName(current); pool = pool.filter(function (pair) { return (pair.x || '') === assigned; }); } return fillPool(); }).catch(function () {}) : Promise.resolve();
+                    .then(function () { poolChecked = Date.now(); movedFor = want; keepPlayable(); return fillPool(); }).catch(function () {}) : Promise.resolve();
                 return replenished.then(function () {
                     savePool();
                     return availablePool().slice(0, 3).map(function (pair) { return cardHtml(pair); }).join('') || '<p class="note">You have played this saved deck. More matchups will be ready when the connection returns.</p>';
