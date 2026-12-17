@@ -211,7 +211,12 @@
     var accountToggle = document.getElementById('account-toggle');
     var accountIcon = accountToggle && accountToggle.querySelector('svg') ? accountToggle.querySelector('svg').cloneNode(true) : null;
     var returningToAccount = !!new URLSearchParams(location.hash.slice(1)).get('email') || (!!query.get('login') && query.get('login') !== 'failed');
-    var authState = returningToAccount ? 'redirect' : 'idle', currentPlayer = null, signInProviders = [], emailForm, nameForm, inboxBox, failedSignIn, manifoldForm;
+    // The panel is drawn from authState alone: 'loading' (the "who am I" answer is on its way, for at most LOADING_MS),
+    // 'out' (the sign-in links, always) or 'in' (the account and Sign out). `step` is the one form a person opened on top
+    // of that: '' | 'email' | 'manifold' | 'inbox' | 'name' | 'error'. Nothing else decides what the panel shows.
+    var authState = returningToAccount || sessionToken() ? 'loading' : 'out', step = '';
+    var currentPlayer = null, signInProviders = [], emailForm, nameForm, inboxBox, failedSignIn, manifoldForm, loadingNote, noSignIn;
+    var LOADING_MS = 4000, loadingTimer = 0;
     var returnModal = null, deferredAuthResult = false, authEpoch = 0, accountRequest = 0, dismissedName = false;
     // A signed-out tab that has voted: {name: its funny name, votes}. The name is kept for this tab so it can be
     // suggested as a username right after signing in.
@@ -239,6 +244,7 @@
         if (!accountMenu) return;
         accountMenu.classList.toggle('is-open', open);
         if (accountToggle) accountToggle.setAttribute('aria-expanded', String(open));
+        authViews();
         if (focus) {
             var first = accountPanel.querySelector('input:not([hidden]), [data-sign-in], .sign-out');
             if (first) first.focus();
@@ -278,23 +284,34 @@
     }
     function authViews() {
         if (!accountMenu) return;
-        accountMenu.dataset.authState = authState;
+        accountMenu.dataset.authState = authState; accountMenu.dataset.step = step;
+        var out = authState === 'out' && !step, open = accountMenu.classList.contains('is-open');
         var resultActions = document.querySelector('.modal:not([hidden]) [data-auth-actions]');
-        document.querySelectorAll('[data-auth-actions]').forEach(function (actions) {
-            actions.hidden = !!currentPlayer || authState !== 'idle';
-        });
+        document.querySelectorAll('[data-auth-actions]').forEach(function (actions) { actions.hidden = !out; });
         document.querySelectorAll('.sign-in-invite').forEach(hearsTaps);
-        if (signInRow) signInRow.hidden = !!currentPlayer || authState !== 'idle' || !signInRow.childNodes.length || !!resultActions;
+        // The links are in the panel whenever it is open and signed out; an open result already offers them, so only
+        // the panel's copy waits until the panel itself is opened.
+        if (signInRow) signInRow.hidden = !out || !signInRow.childNodes.length || (!!resultActions && !open);
         if (guestLine) guestLine.hidden = signInRow.hidden;
-        if (boardInvite) boardInvite.hidden = !!currentPlayer || authState !== 'idle' || !(guest && guest.name) || !signInProviders.length;
-        if (account) account.hidden = !currentPlayer || authState === 'name';
-        if (emailForm) emailForm.hidden = authState !== 'email';
-        if (manifoldForm) manifoldForm.hidden = authState !== 'manifold';
-        if (nameForm) nameForm.hidden = authState !== 'name';
-        if (inboxBox) inboxBox.hidden = authState !== 'inbox';
-        if (failedSignIn) failedSignIn.hidden = authState !== 'error';
+        if (boardInvite) boardInvite.hidden = !out || !(guest && guest.name) || !signInProviders.length;
+        if (account) account.hidden = authState !== 'in' || step === 'name';
+        if (loadingNote) loadingNote.hidden = authState !== 'loading' || !!step;
+        if (noSignIn) noSignIn.hidden = !out || !!(signInRow && signInRow.childNodes.length);
+        if (emailForm) emailForm.hidden = step !== 'email';
+        if (manifoldForm) manifoldForm.hidden = step !== 'manifold';
+        if (nameForm) nameForm.hidden = step !== 'name';
+        if (inboxBox) inboxBox.hidden = step !== 'inbox';
+        if (failedSignIn) failedSignIn.hidden = step !== 'error';
     }
-    function state(next) { authState = next; authViews(); }
+    function showStep(next) { step = next; authViews(); }
+    if (accountPanel) {
+        loadingNote = document.createElement('p'); loadingNote.className = 'account-loading'; loadingNote.dataset.authLoading = '';
+        loadingNote.setAttribute('aria-live', 'polite'); loadingNote.hidden = true;
+        var spinner = document.createElement('span'); spinner.className = 'account-spinner'; spinner.setAttribute('aria-hidden', 'true');
+        loadingNote.append(spinner, 'Checking your sign-in…'); accountPanel.append(loadingNote);
+        noSignIn = document.createElement('p'); noSignIn.className = 'account-none'; noSignIn.hidden = true;
+        noSignIn.textContent = "Sign-in isn't available right now. Try again in a minute."; accountPanel.append(noSignIn);
+    }
     function broadcastAccount() {
         try { localStorage.setItem('cgi-auth-update', Date.now() + ':' + Math.random()); } catch (e) {}
     }
@@ -329,11 +346,11 @@
     }
     function cancelSignIn(restore) {
         ++authEpoch;
-        if (authState === 'name') {
+        if (step === 'name') {
             dismissedName = true;
             if (nameKind === 'offer' && currentPlayer && currentPlayer.offer_username) keepHandle().catch(function () {});  // closing it is "no, thanks"
         }
-        state(currentPlayer ? 'account' : 'idle'); menuOpen(false);
+        showStep(''); menuOpen(false);
         if ((restore !== false || deferredAuthResult) && returnModal && returnModal.querySelector('.result-card')) {
             returnModal.hidden = false; authViews();
             var first = returnModal.querySelector('[data-sign-in]') || returnModal.querySelector('.modal-box'); if (first) first.focus({ preventScroll: true });
@@ -353,7 +370,7 @@
             accountPanel.append(inboxBox);
         }
         inboxBox.querySelector('[role="status"]').textContent = message;
-        state('inbox'); menuOpen(true);
+        showStep('inbox'); menuOpen(true);
     }
     function emailSignIn() {
         if (!signInProviders.some(function (p) { return p.name === 'email'; }) || !accountPanel) return;
@@ -377,7 +394,7 @@
                     .finally(function () { submit.disabled = false; });
             });
         }
-        state('email'); menuOpen(true); emailForm.querySelector('input').focus();
+        showStep('email'); menuOpen(true); emailForm.querySelector('input').focus();
     }
     // Sign in with Manifold: a one-time code for the visitor's Manifold bio, then the service reads the public profile.
     // The code and its secret state are kept for this tab (10 minutes), so a trip to Manifold and back keeps them.
@@ -440,9 +457,9 @@
         var codeLine = manifoldForm.querySelector('.manifold-code code'), note = manifoldForm.querySelector('[role="status"]');
         if (fresh !== true) note.textContent = '';
         codeLine.textContent = '…'; manifoldForm.begun = null;
-        state('manifold'); menuOpen(true);
+        showStep('manifold'); menuOpen(true);
         manifoldCode(fresh === true).then(function (begun) {
-            if (epoch !== authEpoch && authState !== 'manifold') return;
+            if (epoch !== authEpoch && step !== 'manifold') return;
             manifoldForm.begun = begun; codeLine.textContent = begun.code;
             manifoldForm.querySelector('.manifold-profile').href = 'https://manifold.markets/profile';
             manifoldForm.querySelector('input').focus();
@@ -521,7 +538,7 @@
         });
         // Their funny name as a starting point; a username they already have when changing it.
         input.value = kind === 'change' ? currentPlayer.chosen || '' : currentPlayer.suggested || usernames.suggest(funnyName());
-        state('name'); menuOpen(true); input.focus(); input.select(); look();
+        showStep('name'); menuOpen(true); input.focus(); input.select(); look();
     }
     function signInLink(provider) {
         return api + '/auth/' + provider + '/start?session=' + encodeURIComponent(tab) + '&return=' + encodeURIComponent(location.href.split('?')[0] + location.search.replace(/[?&]login=[^&]*/, ''));
@@ -559,23 +576,33 @@
             try { localStorage.setItem(displayCacheKey,JSON.stringify({credential:stamp,player:display})); } catch (e) {}
         }).catch(function () {});
     }
+    // No answer in time, or one that is no answer at all: signed out, with the links. A session cookie is kept, since the
+    // service never refused it; the next answer (the page regains focus, another tab signs in) can still sign them in.
+    function giveUpLoading() {
+        clearTimeout(loadingTimer);
+        if (authState === 'loading') showAccount({player:null,sign_in:defaultSignIn}, false);
+    }
     function paintKnownAccount() {
         var token = sessionToken(), confirmed = accountConfirmed;
-        showAccount({player:token ? {name:''} : null,sign_in:defaultSignIn}, true);  // the name arrives with /me
+        showAccount({player:null,sign_in:defaultSignIn}, true);  // the links are built at once; 'loading' only if a session or a sign-in is on its way
+        if (authState === 'loading') loadingTimer = setTimeout(giveUpLoading, LOADING_MS);
         if (!token) return;
         var candidates = [];
         [displayCacheKey,'eupoiia-public-account-v1'].forEach(function (key) {
             try { var value = JSON.parse(localStorage.getItem(key)); if (value) candidates.push(value); } catch (e) {}
         });
         accountCredential(token).then(function (stamp) {
-            if (sessionToken() !== token || accountConfirmed !== confirmed) return;
+            if (sessionToken() !== token || accountConfirmed !== confirmed || authState !== 'loading') return;
             var cached = candidates.find(function (value) { return value.credential === stamp && value.player; });
-            if (cached) showAccount({player:cached.player,sign_in:defaultSignIn}, true);
+            if (cached) showAccount({player:cached.player,sign_in:defaultSignIn}, true);  // the header's name only; the panel stays 'loading'
         }).catch(function () {});
     }
     function showAccount(me, provisional) {
         if (!account) return;
         var prior = currentPlayer; currentPlayer = me.player || null;
+        // A provisional paint is never 'in': a name from the cache or a cookie is only the service's answer waiting to come.
+        if (!provisional) authState = currentPlayer ? 'in' : 'out';
+        if (!provisional) clearTimeout(loadingTimer);
         account.replaceChildren(); if (signInRow) signInRow.replaceChildren(); signInProviders = me.sign_in || [];
         if (currentPlayer) {
             if (currentPlayer.avatar) {
@@ -590,8 +617,8 @@
             account.append(formButton('Sign out', function () {}, 'button')); account.lastChild.className = 'sign-out';
             guest = null;
             // A username being typed stays open, unless the page asked for it and another tab has answered since.
-            if (authState === 'name' && nameAsked && !provisional && !currentPlayer.needs_name && !currentPlayer.offer_username) { nameAsked = false; state('account'); }
-            if (authState !== 'error' && authState !== 'name') state('account');
+            if (step === 'name' && nameAsked && !provisional && !currentPlayer.needs_name && !currentPlayer.offer_username) { nameAsked = false; step = ''; }
+            if (step !== 'error' && step !== 'name') step = '';
             if (accountToggle) {
                 accountToggle.replaceChildren(); accountToggle.setAttribute('aria-label', publicName(currentPlayer) ? 'Account: ' + publicName(currentPlayer) : 'Account');
                 if (currentPlayer.avatar) {
@@ -600,16 +627,17 @@
                 var label = document.createElement('span'); label.className = 'account-label';
                 label.textContent = publicName(currentPlayer); label.title = publicName(currentPlayer); accountToggle.append(label);
             }
-            if (!provisional && !dismissedName && authState !== 'name') {
+            if (!provisional && !dismissedName && step !== 'name') {
                 if (currentPlayer.needs_name) { askUsername('required'); nameAsked = true; }
                 else if (currentPlayer.offer_username) { askUsername('offer'); nameAsked = true; }
             }
         } else {
-            if (!provisional && (prior || authState === 'redirect')) state('idle');
+            if (!provisional && prior) step = '';
             if (accountToggle) {
-                accountToggle.replaceChildren(); accountToggle.setAttribute('aria-label', 'Sign in');
+                var words = authState === 'loading' ? 'Account' : 'Sign in';
+                accountToggle.replaceChildren(); accountToggle.setAttribute('aria-label', words);
                 if (accountIcon) accountToggle.append(accountIcon.cloneNode(true));
-                var label = document.createElement('span'); label.className = 'account-label'; label.textContent = 'Sign in'; accountToggle.append(label);
+                var label = document.createElement('span'); label.className = 'account-label'; label.textContent = words; accountToggle.append(label);
             }
             guest = me.guest || guest;
             if (guest && guest.name) { try { sessionStorage.setItem('cgi_funny', guest.name); } catch (e) {} }
@@ -644,7 +672,7 @@
         }
         failedSignIn.dataset.provider = provider || '';
         failedSignIn.querySelector('[role="status"]').textContent = message;
-        state('error'); retrySignIn(); menuOpen(true);
+        showStep('error'); retrySignIn(); menuOpen(true);
     }
     function learnFunnyName() {  // after a signed-out tab's first vote, ask once what name it is listed under
         if (!currentPlayer && !(guest && guest.name) && !sessionToken()) refreshAccount(false);
@@ -655,7 +683,7 @@
             if (request !== accountRequest) return;
             if (requestToken !== sessionToken()) return refreshAccount(reactive);
             var me = JSON.parse(text);
-            if (!Object.prototype.hasOwnProperty.call(me,'player') || !Array.isArray(me.sign_in)) return;
+            if (!Object.prototype.hasOwnProperty.call(me,'player') || !Array.isArray(me.sign_in)) return giveUpLoading();
             var next = me.player; accountDaily = me.daily || null; accountConfirmed++;
             if (!next && requestToken) { cookie('cgi_session','',0); requestToken = ''; }
             showAccount(me); cacheAccount(next,requestToken);
@@ -677,9 +705,9 @@
             }
             if (reactive && ((prior && prior.handle) !== (next && next.handle) ||
                 (prior && prior.name) !== (next && next.name) || (prior && prior.needs_name) !== (next && next.needs_name))
-                && authState !== 'name') location.reload();
+                && step !== 'name') location.reload();
             return known;
-        }, function () {});
+        }).catch(function () { giveUpLoading(); });
     }
     paintKnownAccount();
     if (query.get('login') === 'failed') loginFailure("Bluesky sign-in didn't finish. Try again.", 'bluesky');
@@ -721,9 +749,9 @@
     var accountKnown = authenticated.then(function () { return refreshAccount(false); }).catch(function () {});
     window.addEventListener('storage', function (event) { if (event.key === 'cgi-auth-update') authenticated.then(function () { refreshAccount(true); }); });
     window.addEventListener('focus', function () { authenticated.then(function () { refreshAccount(true); }); });
-    window.addEventListener('pageshow', function (event) { if (event.persisted && authState === 'redirect') { cancelSignIn(); refreshAccount(true); } });
+    window.addEventListener('pageshow', function (event) { if (event.persisted) refreshAccount(true); });
     document.addEventListener('keydown', function (event) {
-        if (event.key === 'Escape' && ((accountMenu && accountMenu.classList.contains('is-open')) || ['email','manifold','name','inbox','error'].includes(authState))) {
+        if (event.key === 'Escape' && ((accountMenu && accountMenu.classList.contains('is-open')) || ['email','manifold','name','inbox','error'].includes(step))) {
             event.preventDefault(); event.stopImmediatePropagation(); cancelSignIn();
         } else if (event.key === 'ArrowDown' && accountToggle && event.target === accountToggle) {
             event.preventDefault(); menuOpen(true, true);
@@ -740,15 +768,16 @@
         // A click elsewhere closes the panel; a result that made way for it comes back.
         if (accountMenu && accountMenu.classList.contains('is-open') && !accountMenu.contains(event.target) && !prompt) cancelSignIn(returnModal ? undefined : false);
         if (event.target.closest('.sign-out')) signOut();
-        if (prompt) {
+        if (prompt && prompt.dataset.signIn === 'bluesky') {  // a plain full-page redirect: the link itself, with where this page is now
+            prompt.href = signInLink('bluesky');
+        } else if (prompt) {
             event.preventDefault();
             if (prompt.dataset.signIn === 'open') {  // "Sign in to pick a username."
-                hideResultForSignIn(); state('idle'); menuOpen(true, true);
+                hideResultForSignIn(); showStep(''); menuOpen(true, true);
                 if (accountPanel && accountPanel.getBoundingClientRect().top < 0) window.scrollTo({ top: 0, left: 0, behavior: 'instant' });  // the panel is under the header
             }
             else if (prompt.dataset.signIn === 'email') emailSignIn();
             else if (prompt.dataset.signIn === 'manifold') manifoldSignIn();
-            else if (prompt.dataset.signIn === 'bluesky') { hideResultForSignIn(); state('redirect'); location.href = signInLink('bluesky'); }
         }
     });
 
@@ -980,7 +1009,7 @@
         sharedActive = true;
         modal.querySelector('.modal-body').innerHTML = '';
         modal.querySelector('.modal-body').appendChild(card);
-        modal.hidden = ['email', 'name', 'inbox', 'error', 'redirect'].includes(authState);
+        modal.hidden = ['email', 'name', 'inbox', 'error'].includes(step);
         if (modal.hidden) { returnModal = modal; deferredAuthResult = true; }
         else modal.querySelector('.modal-box').focus({ preventScroll: true });
         authViews();
@@ -1135,7 +1164,7 @@
         modal.querySelector('.modal-body').appendChild(card);
         // A confirmed result drawn while its own "Sign in" line has the panel open stays behind the panel.
         var signingIn = returnModal === modal && accountMenu && accountMenu.classList.contains('is-open');
-        modal.hidden = signingIn || ['email', 'name', 'inbox', 'error', 'redirect'].includes(authState);
+        modal.hidden = signingIn || ['email', 'name', 'inbox', 'error'].includes(step);
         if (modal.hidden) { returnModal = modal; deferredAuthResult = !signingIn; }
         else modal.querySelector('.modal-box').focus({ preventScroll: true });
         authViews();
