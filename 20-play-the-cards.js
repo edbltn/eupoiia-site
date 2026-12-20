@@ -734,18 +734,19 @@
                 if (item && item.op === dailyResultOp) afterDailyPaint(confirmed);
                 else confirmed();
             },
-            identityChanged:function () { dailyWaitingDay = ''; if (dailyPrediction) { withdrawDailyPreview(dailyPrediction.op,true); } scorePreviews = new WeakMap(); previewGeneration++; if (window.eupoiiaScore) window.eupoiiaScore.clear(); prefetchScores(); },
+            identityChanged:function () { dailyWaitingDay = ''; if (dailyPrediction) { withdrawDailyPreview(dailyPrediction.op,true); } scorePreviews = new WeakMap(); previewGeneration++; scoring.generation++; scoring.data = null; scoring.covers = new Set(); scoring.pause = 0; if (window.eupoiiaScore) window.eupoiiaScore.clear(); prefetchScores(); },
             previewFailed:function (item, reason) {
                 if (reason && reason.retry) {
                     if (reason.current !== false && item && item.form && item.form.kind === 'daily') {
                         dailyWaitingDay = item.form.day;
                         if (dailyPrediction && dailyWaitingDay === dailyPrediction.card.dataset.day) staticNotice('Your vote is waiting for the server. It will save automatically.','drain');
                     }
-                } else withdrawDailyPreview(item && item.op);
+                } else { withdrawDailyPreview(item && item.op); scoring.data = null; scoring.covers = new Set(); scoring.pause = 0; ensureScores(); }  // not counted: the running state must not keep it
                 if (window.eupoiiaScore) window.eupoiiaScore.failed(item && item.op);
             },
             refused:function (answer, item) {
                 withdrawDailyPreview(item && item.op,true);
+                scoring.data = null; scoring.covers = new Set(); scoring.pause = 0; ensureScores();  // not counted: the running state must not keep it
                 if (window.eupoiiaScore) window.eupoiiaScore.failed(item && item.op);
                 if (answer.reason === 'seed_conflict' && deck) {
                     startedNotice(item && item.form && item.form.day);
@@ -861,11 +862,100 @@
     function top() { return cards()[0] || null; }
     var scorePreviews = new WeakMap(), previewGeneration = 0, previewBusy = false, previewPending = false;
     var dailyPrediction = null, dailyResultOp = '', dailyWaitingDay = '';
+    // The browser works out a vote's numbers itself (21-score-a-vote.js) from what /cards sent for the cards it holds: both
+    // contenders' Elo, the voter's totals and their earlier votes on those contenders. One request names the next BATCH cards
+    // (10: a Daily 10's length, and about a minute of voting) and the page asks again when fewer than REFILL are covered, so the
+    // next cards' numbers are in memory before the card is reached. Slightly stale Elo is fine: the vote still goes to /votes, and
+    // the service's answer replaces what was shown (21-show-the-score-change.js reconcile). A card the browser cannot score
+    // (a pair already voted on, the tenth Daily vote, a service whose stored ratings are not trusted) uses /score-preview as before.
+    var BATCH = 10, REFILL = 5;
+    var scoring = {data: null, covers: new Set(), busy: false, waiting: false, retrying: false, pause: 0, generation: 0, voted: 0};
+    function pairKey(a, b) { return a < b ? a + '-' + b : b + '-' + a; }
+    function cardPair(card) {
+        return {a: card.dataset.a || card.querySelector('.half-a').dataset.qid, b: card.dataset.b || card.querySelector('.half-b').dataset.qid,
+            kind: card.dataset.kind || (card.dataset.day ? 'daily' : 'link'), day: card.dataset.day || ''};
+    }
+    function upcomingCards() {  // the cards on the deck, then the ones this visit will deal next
+        var list = [], seen = {};
+        function add(pair) { var k = pairKey(pair.a, pair.b); if (!seen[k] && list.length < BATCH) { seen[k] = 1; list.push(pair); } }
+        cards().forEach(function (card) { add(cardPair(card)); });
+        if (staticClient && staticClient.upcoming) staticClient.upcoming(mode, BATCH).forEach(add);
+        return list;
+    }
+    // `waiting` is true from the moment the page means to ask until the answer (or a failure): the service's preview does not run for
+    // cards the browser is about to score, so a first load does not start the heavy request this replaces.
+    function ensureScores() {
+        scoring.waiting = false; scoring.retrying = false;
+        if (!deck || !window.eupoiiaFormula || !window.eupoiiaScore || Date.now() < scoring.pause) return;
+        var list = upcomingCards();
+        if (!list.length) return;
+        var covered = list.filter(function (pair) { return scoring.covers.has(pairKey(pair.a, pair.b)); }).length;
+        if (scoring.covers.has(pairKey(list[0].a, list[0].b)) && covered >= Math.min(REFILL, list.length)) return;
+        scoring.waiting = true;
+        if (scoring.busy) return;
+        if (staticClient && staticClient.idle && !staticClient.idle()) return;  // saved() asks again once the service has every vote
+        var generation = scoring.generation, voted = scoring.voted, token = sessionToken();
+        var wanted = list.map(function (pair) { return pair.kind === 'daily' ? {a: pair.a, b: pair.b, kind: 'daily', day: pair.day} : {a: pair.a, b: pair.b, kind: pair.kind === 'link' ? 'link' : 'pool'}; });
+        scoring.busy = true;
+        send('/cards', {method: 'POST', body: new URLSearchParams({pairs: JSON.stringify(wanted)})})
+            .then(function (response) { if (!response.ok) throw new Error('cards'); return response.json(); })
+            .then(function (data) {
+                if (generation !== scoring.generation || token !== sessionToken()) return;  // another visitor: the finally below asks again
+                if (voted !== scoring.voted) { scoring.retrying = true; setTimeout(ensureScores, 250); return; }  // a vote went out meanwhile: this answer predates it
+                var trusted = data.exact && !data.truncated;  // untrusted ratings, or earlier votes left out: the service's preview is the honest source
+                scoring.data = trusted ? data : null;
+                scoring.covers = new Set(trusted ? data.cards.filter(function (c) { return !c.unknown && !c.standing; }).map(function (c) { return pairKey(c.a, c.b); }) : []);
+                if (!trusted) scoring.pause = Date.now() + 60000;
+            }).catch(function () { scoring.pause = Date.now() + 15000; })  // without it the page asks the service, as it always did
+            .finally(function () {
+                scoring.busy = false; scoring.waiting = scoring.retrying; markCovered();
+                if (generation !== scoring.generation) ensureScores();
+                previewOnTheService();  // never held back: the Daily's final card needs it at once, and it leaves out the cards still waiting for /cards
+            });
+    }
+    function scoreHere(card, choice) {  // the answer the service would give a first vote on this card, or null
+        if (!scoring.data || !window.eupoiiaFormula) return null;
+        var pair = cardPair(card);
+        if (!scoring.covers.has(pairKey(pair.a, pair.b))) return null;
+        var names = {};
+        [['a', pair.a], ['b', pair.b]].forEach(function (side) { var half = card.querySelector('.half-' + side[0]); names[side[1]] = half && half.dataset.name || ''; });
+        return window.eupoiiaFormula.predict(scoring.data, {a: pair.a, b: pair.b, kind: pair.kind, day: pair.day, names: names}, choice);
+    }
+    function keepScores(answer, pair) {  // the vote just shown is part of the running state, so the next card builds on it
+        var data = scoring.data, vote = answer.vote, daily = pair.kind === 'daily', shift = answer.shift;
+        Object.keys(answer.ratings).forEach(function (qid) { data.ratings[qid] = answer.ratings[qid]; });
+        data.voter.all.sum += answer.bits + shift.all; data.voter.all.n += 1;
+        if (daily) {
+            data.voter.daily.sum += answer.bits + shift.daily; data.voter.daily.n += 1;
+            var today = data.voter.days[pair.day];
+            if (today) { today.sum += answer.bits + shift.day; today.n += 1; }
+        }
+        data.own.push({w: vote.winner_qid, l: vote.loser_qid, tie: vote.tie ? 1 : 0, then: answer.score.breakdown.probability_before,
+            mode: daily ? 'daily' : 'infinite', day: daily ? pair.day : null});
+    }
+    function markCovered() {  // data-preview-ready: this card's numbers are on hand, from the browser's inputs or the service's preview
+        var daily = staticClient && staticClient.state();
+        cards().forEach(function (card) {
+            if (card.dataset.kind === 'daily' && daily && daily.done === 9) return;  // the tenth Daily result is the service's: ready when its preview arrives (below)
+            if (scoring.covers.has(pairKey(cardPair(card).a, cardPair(card).b))) card.dataset.previewReady = '1';
+        });
+    }
     function prefetchScores() {
+        markCovered();
+        ensureScores();
+        previewOnTheService();
+    }
+    function previewOnTheService() {  // the old /score-preview, now only for cards the browser cannot score
         if (!deck || !window.eupoiiaScore) return;
         var generation = ++previewGeneration;
         if (previewBusy) { previewPending = true; return; }
-        var offered = cards().slice(0,3), token = sessionToken(), daily = staticClient && staticClient.state();
+        var token0 = sessionToken(), daily0 = staticClient && staticClient.state();
+        var offered = cards().slice(0,3).filter(function (card) {
+            var final = card.dataset.kind === 'daily' && daily0 && daily0.done === 9;
+            return final || !(scoring.waiting || scoring.covers.has(pairKey(cardPair(card).a, cardPair(card).b)));
+        });
+        if (!offered.length) return;
+        var token = token0, daily = daily0;
         var batch = offered.map(function (card) {
             var pair = {a:card.dataset.a || card.querySelector('.half-a').dataset.qid,
                 b:card.dataset.b || card.querySelector('.half-b').dataset.qid, kind:card.dataset.kind || (card.dataset.day ? 'daily' : 'link'),
@@ -1146,7 +1236,13 @@
         var op = crypto.randomUUID().replace(/-/g, ''), cached = scorePreviews.get(card);
         var daily = staticClient && staticClient.state();
         var finalDailyChoice = card.dataset.kind === 'daily' && choice !== 'skip' && daily && daily.done === 9;
-        if (choice !== 'skip' && card.dataset.kind === 'daily' && staticClient && staticClient.rememberDaily) staticClient.rememberDaily(card,op,cached && cached[choice]);
+        // The numbers come from the browser's own working at once when it holds this card's inputs; else from the service's
+        // preview, else the card says it is calculating.
+        var here = choice !== 'skip' && !finalDailyChoice ? scoreHere(card, choice) : null;
+        if (choice !== 'skip') scoring.voted++;
+        if (here) keepScores(here, cardPair(card));
+        var shown = here || (cached && cached[choice]);
+        if (choice !== 'skip' && card.dataset.kind === 'daily' && staticClient && staticClient.rememberDaily) staticClient.rememberDaily(card,op,shown);
         card.dataset.scoreOp = op;
         var body = new URLSearchParams({ matchup: card.dataset.token });
         if (choice !== 'skip') body.set('choice', choice === 'tie' ? 'tie' : card.querySelector('.half-' + choice).dataset.qid);
@@ -1157,7 +1253,7 @@
         card.classList.add('leaving', 'leave-' + choice);
         if (choice !== 'skip' && !finalDailyChoice && window.eupoiiaScore)
             queueMicrotask(function () {
-                if (cached && cached[choice] && cached[choice].score) window.eupoiiaScore.preview(cached[choice], op);
+                if (shown && shown.score) window.eupoiiaScore.preview(shown, op);
                 else window.eupoiiaScore.pending(op);
             });
         showPictures(top());

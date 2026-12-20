@@ -564,6 +564,16 @@
             if (!round || !round.seed) return dailyState;
             return Object.assign({}, dailyState, { done: Math.min(10, roundDone(round)), result_html: roundOpen(round, dailyState.day) ? null : dailyState.result_html });
         }
+        // The next `n` cards this visit will deal, in order (the ones already on the deck first): the page asks /cards for their score
+        // inputs ahead of time. Only Random and an unfinished Daily 10 know their order; anything else is empty.
+        function upcoming(mode, n) {
+            if (mode === 'infinite') return availablePool().slice(0, n).map(function (pair) { return { a: pair.a, b: pair.b, kind: 'pool' }; });
+            if (mode !== 'daily' || !dailyState || dailyState.finished || !dailyState.pairs) return [];
+            var done = new Set((dailyState.voted || []).concat(dailyState.skipped || []));
+            return dailyState.pairs.filter(function (pair) { return !done.has(key(pair[0], pair[1])); }).slice(0, n)
+                .map(function (pair) { return { a: pair[0], b: pair[1], kind: 'daily', day: dailyState.day }; });
+        }
+        function idle() { return queue().filter(pendingHere).length === 0; }  // every vote this visit made has been answered (an answered one leaves the queue before saved() runs)
         function shared(day, handle, seed) {
             day = day || nyDay();
             function find(value) { var result = value.results[handle]; return result && (!seed || seed === result.seed) ? result.result_html : null; }
@@ -671,7 +681,7 @@
         window.addEventListener('online', function () { paused = false; timer = null; flush(); });
         window.addEventListener('storage', function (event) { if (event.key === QUEUE) flush(); if (event.key === 'eupoiia-score-changed' && playersOpen) options.refresh(); });
         return { ready: ready, data: data, load: load, choose: choose, identity: identity, shared: shared, board: board, contender: contender,
-            state: dayState, rememberDaily:rememberDaily, localDaily:localDaily, pendingDaily:pendingDaily, again: again, more: function () { return !!nextSet(); }, fillPool: fillPool, flush: flush };
+            state: dayState, upcoming: upcoming, idle: idle, rememberDaily:rememberDaily, localDaily:localDaily, pendingDaily:pendingDaily, again: again, more: function () { return !!nextSet(); }, fillPool: fillPool, flush: flush };
     }
     window.eupoiiaStatic = { create: create, today: nyDay, mergeDaily: mergeDaily };
 })();
